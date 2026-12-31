@@ -579,6 +579,139 @@ async fn debug_read_is_not_starved_by_continuous_normal_queue() {
     drop(bm);
 }
 
+/// B7 防饿死：控制写持续不断时调试读同样能在阈值后获得执行机会。
+#[tokio::test]
+async fn debug_read_is_not_starved_by_continuous_control_queue() {
+    let frames = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bus = BusConfig {
+        port_name: "bus_debug_no_starve_ctrl".into(),
+        timeout_ms: 50,
+        retry_count: Some(0),
+        retry_delay_ms: Some(10),
+        ..Default::default()
+    };
+    let metrics = Arc::new(crate::engine::metrics::Metrics::new());
+    let bm = BusManager::spawn_with(
+        &bus,
+        Some(SerialHandle::from_stream(FrameLogPort {
+            frames: frames.clone(),
+        })),
+        metrics.clone(),
+        crate::south::bus::transport::BusDeps::production(),
+    );
+    let mk = |tag: u8| vec![0x01, 0x06, 0x00, tag, 0x00, 0x01, 0x84, 0x0A];
+    let mut keep_alive = Vec::new();
+    let mut enqueue =
+        |sender: &mpsc::Sender<BusTransaction>, request: Vec<u8>, priority: BusPriority| {
+            let (resp_tx, resp_rx) = oneshot::channel();
+            keep_alive.push(resp_rx);
+            metrics.inc_bus_queue_depth();
+            let msg = BusTransaction {
+                request,
+                response_tx: resp_tx,
+                expected_count: None,
+                raw: false,
+                timeout_ms: Some(50),
+                enqueued_at: std::time::Instant::now(),
+                priority,
+                retry_allowed: true,
+                debug_deadline: None,
+                frame_sent: Arc::new(AtomicBool::new(false)),
+            };
+            sender.try_send(msg).expect("enqueue");
+        };
+
+    enqueue(&bm.ctrl_tx, mk(1), BusPriority::Control);
+    let start = std::time::Instant::now();
+    while frames
+        .lock()
+        .expect("port frames mutex poisoned")
+        .is_empty()
+    {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "首笔控制事务未上总线"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    for tag in [2u8, 3, 4, 5] {
+        enqueue(&bm.ctrl_tx, mk(tag), BusPriority::Control);
+    }
+    enqueue(&bm.debug_tx, mk(99), BusPriority::Debug);
+
+    let start = std::time::Instant::now();
+    while frames.lock().expect("port frames mutex poisoned").len() < 6 {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "控制写防饿死场景事务未全部下发"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let written = frames.lock().expect("port frames mutex poisoned").clone();
+    let debug_pos = written
+        .iter()
+        .position(|f| f[3] == 99)
+        .expect("调试读应已下发");
+    let last_ctrl_pos = written
+        .iter()
+        .rposition(|f| f[3] == 5)
+        .expect("最后一笔控制写应已下发");
+    assert!(
+        debug_pos < last_ctrl_pos,
+        "调试读被持续控制写饿死：实际写入顺序 {written:?}"
+    );
+
+    drop(keep_alive);
+    drop(bm);
+}
+
+/// B8：调试读排队等待消耗预算后，执行超时应按剩余预算重新裁剪，不能沿用入队时的超时。
+#[tokio::test]
+async fn debug_read_reclamps_timeout_after_queue_wait() {
+    let frames = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bus = BusConfig {
+        port_name: "bus_debug_queue_reclamp".into(),
+        timeout_ms: 500,
+        retry_count: Some(0),
+        retry_delay_ms: Some(10),
+        ..Default::default()
+    };
+    let metrics = Arc::new(crate::engine::metrics::Metrics::new());
+    let bm = BusManager::spawn_with(
+        &bus,
+        Some(SerialHandle::from_stream(FrameLogPort {
+            frames: frames.clone(),
+        })),
+        metrics.clone(),
+        crate::south::bus::transport::BusDeps::production(),
+    );
+    let frame = vec![0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A];
+    // 先占住串口 500ms，再发起总预算 600ms 的调试读：排队消耗约 500ms，
+    // 剩余约 100ms 必须裁剪到实际等待超时；若沿用入队时 500ms，总耗时会接近 1s。
+    let normal = bm.transaction(frame.clone(), Some(1));
+    let start = std::time::Instant::now();
+    let (normal_res, debug_res) = tokio::join!(normal, async {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        crate::engine::priority::with_debug_read(std::time::Duration::from_millis(600), async {
+            bm.transaction(frame, Some(1)).await
+        })
+        .await
+    });
+    assert!(normal_res.is_err(), "静默端口首笔事务应超时");
+    assert!(debug_res.is_err(), "静默端口调试读应超时");
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_millis(850),
+        "调试读排队后未按剩余预算裁剪超时，总耗时 {elapsed:?}"
+    );
+    assert!(
+        frames.lock().expect("port frames mutex poisoned").len() >= 2,
+        "调试读应在预算内下发到总线"
+    );
+
+    drop(bm);
+}
+
 /// B7：调试读作用域内关闭总线层重试（即使总线配置了 retry_count）。
 #[tokio::test]
 async fn debug_read_scope_disables_bus_retry() {
@@ -860,16 +993,16 @@ async fn read_concurrency_reserves_slots_for_control() {
     };
     let bm = BusManager::spawn_with(&tcp, None, metrics(), BusDeps::production());
     assert_eq!(bm.max_concurrency(), 8);
-    // 8 槽留 2 给写：采集只能用 6，否则多出的 2 个并发提交即 Busy
+    // 8 槽留 2 给写 + 1 给调试读：采集只能用 5，否则多出的并发提交即 Busy
     assert_eq!(
         bm.read_concurrency(),
-        6,
+        5,
         "采集并发必须等于池对普通事务的准入上限"
     );
     drop(bm);
 
     // 小容量不能被保留槽饿死
-    for (total, expect) in [(1usize, 1usize), (2, 1), (4, 2), (16, 14)] {
+    for (total, expect) in [(1usize, 1usize), (2, 1), (4, 2), (16, 13)] {
         let cfg = BusConfig {
             port_name: format!("bus_tcp_reserve_{total}"),
             tcp_addr: Some("127.0.0.1:1".into()),

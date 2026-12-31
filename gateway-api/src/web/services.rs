@@ -50,7 +50,12 @@ pub(crate) async fn iec104_read_via_collector(
     // B7/B8：复用采集器的按 IOA 直读同样纳入调试读作用域与硬预算（≤15s）。
     let budget = gateway_core::engine::priority::DEBUG_READ_MAX_BUDGET;
     let result = gateway_core::engine::priority::with_debug_read(budget, async {
-        tokio::time::timeout(budget, collector.read_addresses(addresses)).await
+        tokio::time::timeout(budget, async {
+            let _direct_gate =
+                gateway_core::engine::priority::acquire_direct_debug_slot(collector.name()).await;
+            collector.read_addresses(addresses).await
+        })
+        .await
     })
     .await;
     match result {
@@ -97,10 +102,14 @@ pub(crate) async fn iec104_read_standalone(
     // 整个操作（含 TCP 建链）设总预算：建链 3s + 总召唤窗口；手动调试读受 B8 硬上限约束
     let budget = Duration::from_millis(io_timeout_ms.saturating_add(3000))
         .min(gateway_core::engine::priority::DEBUG_READ_MAX_BUDGET);
-    match gateway_core::engine::priority::with_debug_read(
-        budget,
-        tokio::time::timeout(budget, Collector::read_addresses(&collector, addresses)),
-    )
+    match gateway_core::engine::priority::with_debug_read(budget, async {
+        tokio::time::timeout(budget, async {
+            let _direct_gate =
+                gateway_core::engine::priority::acquire_direct_debug_slot(collector.name()).await;
+            Collector::read_addresses(&collector, addresses).await
+        })
+        .await
+    })
     .await
     {
         Ok(Ok(result)) => Ok(result),

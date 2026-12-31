@@ -4174,6 +4174,8 @@ check('调试读/采集控制边界修复：冻结缓存清理、A4 读回口径
   assert.ok(ops.includes('clearTimeout(timer)'), 'getBusLoadQuick 超时计时器未清理');
   assert.ok(rl.includes('恢复全部暂停总线采集') && rl.includes('await gwConfirm'), '恢复采集缺少总线列表与确认');
   assert.ok(rl.includes('GwApi.getPausedBuses') && rl.includes('fetched && !paused.length'), '恢复采集确认未优先拉取后端实时暂停列表');
+  assert.ok(rl.includes("GwLiveBridge.refreshStatus === 'function'") && rl.includes('后端已无暂停总线'), '后端暂停列表为空/取消确认时未同步本地暂停状态');
+  assert.ok(rl.includes('collectConfirmToken') && rl.includes('正在执行采集控制操作'), '恢复确认缺少防重入守卫');
   assert.ok(lb.includes('const gen = state.sessionGen') && lb.includes('busyToken') && lb.includes('gen !== state.sessionGen'), '采集控制缺少会话代际保护/互斥令牌');
   assert.ok(lb.includes('state.runtimeBusy = false') && lb.includes('runtime.busy = false'), '退出清理未复位采集控制忙碌状态');
   const html = fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');

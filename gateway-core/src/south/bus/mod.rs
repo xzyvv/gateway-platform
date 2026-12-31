@@ -44,8 +44,10 @@ pub(crate) const DEFAULT_RETRY_DELAY_MS: u64 = 200;
 
 /// 应答等待预算在「总线重试最坏耗时」之上保留的调度余量。
 const REPLY_MARGIN: Duration = Duration::from_millis(100);
-/// B7 防饿死阈值：连续服务这么多笔普通采集事务后，优先放行一笔排队中的调试读。
+/// B7 防饿死阈值：连续服务这么多笔非调试事务后，优先放行一笔排队中的调试读。
 pub(crate) const DEBUG_STARVE_AFTER: u32 = 4;
+/// B7 防饿死等待上限：调试读排队且总线持续繁忙超过该时长后临时提权放行。
+pub(crate) const DEBUG_STARVE_WAIT: Duration = Duration::from_secs(3);
 
 /// 单笔总线事务在最坏情况下占用总线 task 的时长（不含调用侧排队等待）：
 /// 首试 + `retry_count` 次重试，每次最多 `timeout`，重试之间 sleep `retry_delay`。
@@ -107,6 +109,18 @@ pub(crate) fn reserved_control_slots(max_concurrent: usize) -> usize {
         0 | 1 => 0,
         2 | 3 => 1,
         _ => 2,
+    }
+}
+
+/// 调试读在并发池中保留的槽位数（B7）。
+///
+/// 仅较大并发池（≥6 槽）保留 1 槽给 Debug，普通采集并发上限会扣掉该槽，
+/// 避免池被采集占满后手动调试读只能 Busy 或挤占控制写保留槽。
+pub(crate) fn reserved_debug_slots(max_concurrent: usize) -> usize {
+    if max_concurrent >= 6 {
+        1
+    } else {
+        0
     }
 }
 
@@ -646,6 +660,7 @@ impl BusManager {
         if self.tcp_addr.is_some() {
             self.max_inflight
                 .saturating_sub(reserved_control_slots(self.max_inflight))
+                .saturating_sub(reserved_debug_slots(self.max_inflight))
                 .max(1)
         } else {
             1

@@ -7,10 +7,43 @@
 //! 此处不引入任何业务逻辑，仅承载一个跨层枚举与调试读作用域。
 
 use std::future::Future;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// 手动调试读的硬预算上限（B8）：HTTP 手动读取不重试，也不能长期挂起。
 pub const DEBUG_READ_MAX_BUDGET: Duration = Duration::from_secs(15);
+
+/// 直连型协议（不经 `BusManager` 事务队列）的协议名集合。
+///
+/// 这些协议的采集器自建连接、单次请求本身无协议层重试循环；B7 的「低优先级」
+/// 通过下面的全局单飞闸门 + 发送前让出一拍来近似，避免手动调试读并发打满直连
+/// 设备的连接/会话；总线型协议的完整低优先级/不重试/预算语义仍由 `BusManager` 保证。
+pub fn is_direct_debug_protocol(protocol: &str) -> bool {
+    matches!(protocol, "iec104" | "opcua" | "s7comm" | "bacnet" | "mc")
+}
+
+fn direct_debug_gate() -> &'static Arc<Semaphore> {
+    static GATE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    GATE.get_or_init(|| Arc::new(Semaphore::new(1)))
+}
+
+/// 直连协议手动调试读闸门（B7）：
+///
+/// - 仅在 [`with_debug_read`] 作用域内生效；
+/// - 同一时刻全局最多 1 笔直连调试读，避免多标签/批量调试并发占满连接；
+/// - 获取前 `yield_now` 一拍，让已经排队的采集请求优先拿到采集器内部连接锁；
+/// - 直连采集器均为单次请求，不额外重试。
+///
+/// 非直连协议或非调试读作用域返回 `None`，不产生任何等待。
+pub async fn acquire_direct_debug_slot(protocol: &str) -> Option<OwnedSemaphorePermit> {
+    if !in_debug_read() || !is_direct_debug_protocol(protocol) {
+        return None;
+    }
+    tokio::task::yield_now().await;
+    direct_debug_gate().clone().acquire_owned().await.ok()
+}
 
 tokio::task_local! {
     static DEBUG_READ_DEADLINE: Instant;
@@ -73,5 +106,19 @@ mod tests {
         );
         assert!(!in_debug_read());
         assert!(debug_read_deadline().is_none());
+    }
+
+    #[tokio::test]
+    async fn direct_debug_gate_only_applies_in_debug_scope_and_direct_protocols() {
+        // 非调试作用域不占闸门
+        assert!(acquire_direct_debug_slot("iec104").await.is_none());
+        // 总线型协议不占直连闸门
+        with_debug_read(Duration::from_secs(1), async {
+            assert!(acquire_direct_debug_slot("modbus").await.is_none());
+            let permit = acquire_direct_debug_slot("iec104").await;
+            assert!(permit.is_some(), "调试作用域内直连协议应获取单飞许可");
+            drop(permit);
+        })
+        .await;
     }
 }

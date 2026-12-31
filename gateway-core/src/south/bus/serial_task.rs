@@ -212,18 +212,24 @@ pub(crate) async fn run_serial_bus_task(
     // 上次"自检判定端口损坏并重开"的时间，用于重开冷却
     let mut last_reopen_at: Option<tokio::time::Instant> = None;
 
-    /* 防饿死：连续服务这么多笔普通采集后，下一轮优先给排队中的调试读一次机会 */
+    /* 防饿死：按连续非调试事务数 + 等待时长双条件触发，避免慢串口/控制写持续压住调试读 */
     let mut normal_streak: u32 = 0;
+    let mut non_debug_since: Option<std::time::Instant> = None;
     loop {
-        // 控制（写）通道优先，其次采集轮询，最后调试读（B7 低优先级）。
-        // 连续普通事务达到阈值后（B7 防饿死）把调试读提到普通队列之前，
-        // 避免持续采集积压让调试读一直等到预算超时。
-        let debug_starved = normal_streak >= super::DEBUG_STARVE_AFTER;
+        let debug_waiting = !debug_rx.is_empty();
+        if !debug_waiting {
+            non_debug_since = None;
+        }
+        let starved_by_wait = debug_waiting
+            && non_debug_since.is_some_and(|t| t.elapsed() >= super::DEBUG_STARVE_WAIT);
+        // 正常顺序：控制（写）→ 采集 → 调试读；达到防饿死条件时调试读临时提到最前，
+        // 只放行一笔，服务后立即恢复控制/采集优先。
+        let debug_starved = normal_streak >= super::DEBUG_STARVE_AFTER || starved_by_wait;
         let tx = if debug_starved {
             tokio::select! {
                 biased;
-                Some(t) = ctrl_rx.recv() => t,
                 Some(t) = debug_rx.recv() => t,
+                Some(t) = ctrl_rx.recv() => t,
                 t = rx.recv() => match t {
                     Some(v) => v,
                     None => break,
@@ -248,9 +254,16 @@ pub(crate) async fn run_serial_bus_task(
             continue;
         }
         match tx.priority {
-            super::BusPriority::Normal => normal_streak = normal_streak.saturating_add(1),
-            super::BusPriority::Debug => normal_streak = 0,
-            super::BusPriority::Control => {}
+            super::BusPriority::Normal | super::BusPriority::Control => {
+                normal_streak = normal_streak.saturating_add(1);
+                if non_debug_since.is_none() {
+                    non_debug_since = Some(std::time::Instant::now());
+                }
+            }
+            super::BusPriority::Debug => {
+                normal_streak = 0;
+                non_debug_since = None;
+            }
         }
         // 取出手柄（锁仅在此同步块内持有，不跨 await）
         let mut handle = match lock_slot(&serial_state).take() {
@@ -271,16 +284,18 @@ pub(crate) async fn run_serial_bus_task(
         // 提前 `continue`，避免调试流量进入下方的生产侧故障分级（那会累计
         // 无应答/IO 计数并可能触发整条总线重开，把一次调试操作放大成采集中断）。
         if tx.raw {
-            let frame_timeout = tx.timeout_ms.map(Duration::from_millis).unwrap_or(timeout);
-            // B8：调试直发同样受调试预算约束，过期不再占用串口。
+            let mut frame_timeout = tx.timeout_ms.map(Duration::from_millis).unwrap_or(timeout);
+            // B8：调试直发同样受调试预算约束；排队等待消耗的预算要在发送前重新扣除。
             if let Some(deadline) = tx.debug_deadline {
-                if std::time::Instant::now() >= deadline || tx.response_tx.is_closed() {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() || tx.response_tx.is_closed() {
                     let _ = tx
                         .response_tx
                         .send(Err(CollectorError::Timeout(Duration::ZERO)));
                     *lock_slot(&serial_state) = Some(handle);
                     continue;
                 }
+                frame_timeout = frame_timeout.min(remaining);
             }
             let raw_result = do_raw_transaction(
                 &mut handle,
@@ -315,12 +330,17 @@ pub(crate) async fn run_serial_bus_task(
             frame_sent,
             ..
         } = tx;
-        // B8：调试读在真正发送前再次检查截止时间；过期（含排队耗尽预算）不再占用总线。
+        // P1-2：本次事务的单次超时由 BusManager 按帧长/波特率算好后随事务下发
+        // （大块读在低波特率下需要更长时间收帧）。拿不到时才退回总线配置值。
+        let mut attempt_timeout = timeout_ms.map(Duration::from_millis).unwrap_or(timeout);
+        // B8：调试读在真正发送前重新扣除排队等待消耗的预算；过期不再占用总线。
         if let Some(deadline) = debug_deadline {
-            if std::time::Instant::now() >= deadline || response_tx.is_closed() {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() || response_tx.is_closed() {
                 let _ = response_tx.send(Err(CollectorError::Timeout(Duration::ZERO)));
                 continue;
             }
+            attempt_timeout = attempt_timeout.min(remaining);
         }
         // 写事务 = 控制优先级且禁止重发；调试读同样 retry_allowed=false，
         // 但优先级为 Debug，不得被当成写事务上报 WriteUncertain。
@@ -331,9 +351,6 @@ pub(crate) async fn run_serial_bus_task(
             is_write,
             metrics: Arc::clone(&metrics),
         };
-        // P1-2：本次事务的单次超时由 BusManager 按帧长/波特率算好后随事务下发
-        // （大块读在低波特率下需要更长时间收帧）。拿不到时才退回总线配置值。
-        let attempt_timeout = timeout_ms.map(Duration::from_millis).unwrap_or(timeout);
         loop {
             result = do_transaction(
                 &mut handle,

@@ -169,18 +169,24 @@ pub(crate) async fn bus_task_tcp(
     // 「写与写之间串行」以及「写不必排在在途采集之后」。
     let write_sem = Arc::new(write_gate());
 
-    /* 防饿死：连续服务这么多笔普通采集后，下一轮优先给排队中的调试读一次机会 */
+    /* 防饿死：按连续非调试事务数 + 等待时长双条件触发，避免慢串口/控制写持续压住调试读 */
     let mut normal_streak: u32 = 0;
+    let mut non_debug_since: Option<std::time::Instant> = None;
     loop {
-        // 控制（写）通道优先，其次采集轮询，最后调试读（B7 低优先级）。
-        // 连续普通事务达到阈值后（B7 防饿死）把调试读提到普通队列之前，
-        // 避免持续采集积压让调试读一直等到预算超时。
-        let debug_starved = normal_streak >= super::DEBUG_STARVE_AFTER;
+        let debug_waiting = !debug_rx.is_empty();
+        if !debug_waiting {
+            non_debug_since = None;
+        }
+        let starved_by_wait = debug_waiting
+            && non_debug_since.is_some_and(|t| t.elapsed() >= super::DEBUG_STARVE_WAIT);
+        // 正常顺序：控制（写）→ 采集 → 调试读；达到防饿死条件时调试读临时提到最前，
+        // 只放行一笔，服务后立即恢复控制/采集优先。
+        let debug_starved = normal_streak >= super::DEBUG_STARVE_AFTER || starved_by_wait;
         let tx = if debug_starved {
             tokio::select! {
                 biased;
-                Some(t) = ctrl_rx.recv() => t,
                 Some(t) = debug_rx.recv() => t,
+                Some(t) = ctrl_rx.recv() => t,
                 t = rx.recv() => match t {
                     Some(v) => v,
                     None => break,
@@ -205,9 +211,16 @@ pub(crate) async fn bus_task_tcp(
             continue;
         }
         match tx.priority {
-            super::BusPriority::Normal => normal_streak = normal_streak.saturating_add(1),
-            super::BusPriority::Debug => normal_streak = 0,
-            super::BusPriority::Control => {}
+            super::BusPriority::Normal | super::BusPriority::Control => {
+                normal_streak = normal_streak.saturating_add(1);
+                if non_debug_since.is_none() {
+                    non_debug_since = Some(std::time::Instant::now());
+                }
+            }
+            super::BusPriority::Debug => {
+                normal_streak = 0;
+                non_debug_since = None;
+            }
         }
         // P0-1 调试直发：走一条独立短连接，原样收发。
         //
@@ -216,15 +229,17 @@ pub(crate) async fn bus_task_tcp(
         // 且调试会话按契约独占该总线（采集占用时上层直接返回 bus_busy），
         // 因此额外开一条短连接不会与采集争用同一 socket 的事务号空间。
         if tx.raw {
-            let frame_timeout = tx.timeout_ms.map(Duration::from_millis).unwrap_or(timeout);
-            // B8：调试直发同样受调试预算约束，过期不再发起短连接。
+            let mut frame_timeout = tx.timeout_ms.map(Duration::from_millis).unwrap_or(timeout);
+            // B8：调试直发同样受调试预算约束；排队等待消耗的预算要在发送前重新扣除。
             if let Some(deadline) = tx.debug_deadline {
-                if std::time::Instant::now() >= deadline || tx.response_tx.is_closed() {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() || tx.response_tx.is_closed() {
                     let _ = tx
                         .response_tx
                         .send(Err(CollectorError::Timeout(Duration::ZERO)));
                     continue;
                 }
+                frame_timeout = frame_timeout.min(remaining);
             }
             let res = raw_tcp_exchange(&tcp_addr, &tx.request, frame_timeout).await;
             if tx.response_tx.send(res).is_err() {
@@ -365,14 +380,17 @@ pub(crate) async fn bus_task_tcp(
             let is_write = !tx.retry_allowed && tx.priority == super::BusPriority::Control;
             let is_debug = tx.priority == super::BusPriority::Debug;
             let debug_deadline = tx.debug_deadline;
-            // B8：调试读在提交前检查截止时间；过期不再提交占用连接池槽位。
+            // B8：调试读在提交前重新扣除等待消耗的预算；过期不再提交占用连接池槽位。
+            let mut attempt_timeout = attempt_timeout;
             if let Some(deadline) = debug_deadline {
-                if std::time::Instant::now() >= deadline || tx.response_tx.is_closed() {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() || tx.response_tx.is_closed() {
                     let _ = tx
                         .response_tx
                         .send(Err(CollectorError::Timeout(std::time::Duration::ZERO)));
                     return;
                 }
+                attempt_timeout = attempt_timeout.min(remaining);
             }
             let frame_sent = Arc::clone(&tx.frame_sent);
             let mut responder = TxnResponder {
@@ -417,14 +435,31 @@ pub(crate) async fn bus_task_tcp(
                 }
                 // frame_sent 由 pool 在即将真正写 socket 前置位：池满等待/构造帧阶段
                 // 被取消时确定未下发，不能被 TxnResponder 误报 WriteUncertain。
-                match pool
-                    .submit_with_priority_and_sent(
-                        req.clone(),
-                        is_control,
-                        is_write.then_some(frame_sent.as_ref()),
-                    )
-                    .await
-                {
+                let submit_fut = pool.submit_with_priority_and_sent_role(
+                    req.clone(),
+                    is_control,
+                    is_debug,
+                    is_write.then_some(frame_sent.as_ref()),
+                );
+                // B8：调试读的池满等待 + 等响应整体受剩余预算约束，超时后取消等待并释放槽位。
+                let submit_result = if let Some(deadline) = debug_deadline {
+                    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                    if remaining.is_zero() {
+                        responder.respond(Err(CollectorError::Timeout(std::time::Duration::ZERO)));
+                        return;
+                    }
+                    match tokio::time::timeout(remaining, submit_fut).await {
+                        Ok(r) => r,
+                        Err(_) => {
+                            responder
+                                .respond(Err(CollectorError::Timeout(std::time::Duration::ZERO)));
+                            return;
+                        }
+                    }
+                } else {
+                    submit_fut.await
+                };
+                match submit_result {
                     Ok(pdu_resp) => {
                         // r15-SD4：一次真实事务成功才证明连接有效。
                         had_successful_comm.store(true, Ordering::Relaxed);

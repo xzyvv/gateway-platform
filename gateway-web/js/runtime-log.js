@@ -297,28 +297,65 @@ $('#btnCollect').addEventListener('click', async () => {
   if(runtimeIsLive() && typeof GwLiveBridge !== 'undefined' && GwLiveBridge.runtimeAction){
     if(typeof gwConfirm === 'function'){
       const st = window.__GwLiveState;
+      /* 防重入：拉取暂停列表/等待确认期间禁用采集按钮，避免双击重复请求或重复弹确认框 */
+      if((st && (st.runtimeBusy || st.collectConfirmToken)) || runtime.busy){
+        toast('正在执行采集控制操作，请稍候…');
+        return;
+      }
       const gen = st ? st.sessionGen : 0;
-      let paused = [];
-      let fetched = false;
-      /* 优先从后端拉真实暂停集合（含其他页面/工具箱单独暂停的总线），失败再回退本地缓存 */
-      if(typeof GwApi !== 'undefined' && GwApi && typeof GwApi.getPausedBuses === 'function'){
-        const fresh = await GwApi.getPausedBuses().catch(() => null);
+      const confirmToken = {};
+      if(st) st.collectConfirmToken = confirmToken;
+      runtime.busy = true;
+      if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
+      let proceed = false;
+      try{
+        let paused = [];
+        let fetched = false;
+        /* 优先从后端拉真实暂停集合（含其他页面/工具箱单独暂停的总线），失败再回退本地缓存 */
+        if(typeof GwApi !== 'undefined' && GwApi && typeof GwApi.getPausedBuses === 'function'){
+          const fresh = await GwApi.getPausedBuses().catch(() => null);
+          if(st && gen !== st.sessionGen) return;
+          if(fresh && Array.isArray(fresh.paused_buses)){
+            paused = fresh.paused_buses.map(v => String(v || '').trim()).filter(Boolean);
+            fetched = true;
+          }
+        }
+        if(!fetched && st && st.pausedBuses){
+          paused = Array.from(st.pausedBuses).map(v => String(v || '').trim()).filter(Boolean);
+        }
+        if(fetched && !paused.length){
+          /* 后端已无暂停总线：同步本地旧缓存与按钮/徽标，避免界面继续显示已暂停 */
+          if(typeof GwLiveBridge.refreshStatus === 'function') GwLiveBridge.refreshStatus();
+          toast('当前没有暂停的总线采集');
+          return;
+        }
+        const listText = paused.length
+          ? ('：' + paused.slice(0, 5).join('、') + (paused.length > 5 ? (' 等共 ' + paused.length + ' 条') : ''))
+          : '';
+        const ok = await gwConfirm('恢复全部暂停总线采集' + listText + '？将一并恢复其他页面或工具箱单独暂停的总线。', {title: '恢复采集', okText: '恢复采集'});
+        if(!ok){
+          /* 取消时若本地暂停集合与后端不一致，也顺手同步一次 */
+          if(fetched && st && typeof GwLiveBridge.refreshStatus === 'function'){
+            const local = Array.from(st.pausedBuses || []).map(v => String(v || '').trim()).filter(Boolean).sort();
+            const freshSorted = paused.slice().sort();
+            if(JSON.stringify(local) !== JSON.stringify(freshSorted)) GwLiveBridge.refreshStatus();
+          }
+          return;
+        }
         if(st && gen !== st.sessionGen) return;
-        if(fresh && Array.isArray(fresh.paused_buses)){
-          paused = fresh.paused_buses.map(v => String(v || '').trim()).filter(Boolean);
-          fetched = true;
+        proceed = true;
+      }finally{
+        const stillMine = !st || st.collectConfirmToken === confirmToken;
+        if(stillMine){
+          if(st) st.collectConfirmToken = null;
+          if(!st || gen === st.sessionGen){
+            runtime.busy = false;
+            if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
+          }
         }
       }
-      if(!fetched && st && st.pausedBuses){
-        paused = Array.from(st.pausedBuses).map(v => String(v || '').trim()).filter(Boolean);
-      }
-      if(fetched && !paused.length){ toast('当前没有暂停的总线采集'); return; }
-      const listText = paused.length
-        ? ('：' + paused.slice(0, 5).join('、') + (paused.length > 5 ? (' 等共 ' + paused.length + ' 条') : ''))
-        : '';
-      const ok = await gwConfirm('恢复全部暂停总线采集' + listText + '？将一并恢复其他页面或工具箱单独暂停的总线。', {title: '恢复采集', okText: '恢复采集'});
-      if(!ok) return;
-      if(st && gen !== st.sessionGen) return;
+      if(proceed) GwLiveBridge.runtimeAction('collect');
+      return;
     }
     GwLiveBridge.runtimeAction('collect');
     return;

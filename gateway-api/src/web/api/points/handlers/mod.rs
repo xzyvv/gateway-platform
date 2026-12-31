@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::web::services::CollectorError;
 use gateway_core::config::PointConfig;
-use gateway_core::engine::priority::{with_debug_read, DEBUG_READ_MAX_BUDGET};
+use gateway_core::engine::priority::{
+    acquire_direct_debug_slot, with_debug_read, DEBUG_READ_MAX_BUDGET,
+};
 use gateway_core::engine::write::{PointWriteResult, RejectReason, WriteContext, WriteRequest};
 
 use super::*;
@@ -37,7 +39,12 @@ pub async fn point_read_now(
     // 作用域内总线事务自动降级到 Debug 通道并关闭重试，外层超时保证 HTTP 不长期挂起。
     let budget = collector.debug_read_budget_for(std::slice::from_ref(&point));
     let read_result = with_debug_read(budget, async {
-        tokio::time::timeout(budget, collector.read(&point)).await
+        tokio::time::timeout(budget, async {
+            // B7：直连协议走全局单飞闸门并先让出一拍，避免调试读并发压满直连连接。
+            let _direct_gate = acquire_direct_debug_slot(collector.name()).await;
+            collector.read(&point).await
+        })
+        .await
     })
     .await
     .unwrap_or(Err(CollectorError::Timeout(budget)));
@@ -145,7 +152,12 @@ pub async fn points_read_batch(
         }
         let budget = collector.debug_read_budget_for(&points).min(remaining);
         match with_debug_read(budget, async {
-            tokio::time::timeout(budget, collector.read_batch(&points)).await
+            tokio::time::timeout(budget, async {
+                // B7：直连协议走全局单飞闸门并先让出一拍，避免批量调试读并发压满连接。
+                let _direct_gate = acquire_direct_debug_slot(collector.name()).await;
+                collector.read_batch(&points).await
+            })
+            .await
         })
         .await
         {

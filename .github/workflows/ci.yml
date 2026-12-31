@@ -544,22 +544,28 @@ jobs:
       - name: Frontend static checks
         run: node gateway-web/scripts/frontend-security-check.mjs
 
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: "default"
+
+      - name: Build gatewayd for real full-page e2e
+        run: cargo build -p gatewayd --quiet
+        env:
+          RUSTFLAGS: ""
+
+      - name: Setup Chrome
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v1
+
       - name: Browser e2e (Chromium/CDP)
-        run: |
-          if command -v google-chrome >/dev/null 2>&1; then
-            echo "CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
-          elif command -v google-chrome-stable >/dev/null 2>&1; then
-            echo "CHROME_PATH=$(command -v google-chrome-stable)" >> "$GITHUB_ENV"
-          elif command -v chromium >/dev/null 2>&1; then
-            echo "CHROME_PATH=$(command -v chromium)" >> "$GITHUB_ENV"
-          elif command -v chromium-browser >/dev/null 2>&1; then
-            echo "CHROME_PATH=$(command -v chromium-browser)" >> "$GITHUB_ENV"
-          fi
-          node gateway-web/scripts/browser-e2e.mjs
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+          E2E_REQUIRE_REAL: "1"
+        run: node gateway-web/scripts/browser-e2e.mjs
 
   # Playwright E2E 冒烟已随前端源码整体删除（准备从零重构）一并移除；
   # 现由上面的 frontend-e2e job 承担前端静态检查与无 npm 依赖的 CDP 浏览器 e2e
-  # （覆盖桥接模块交互 + 完整工作台页面冒烟）。
+  # （覆盖桥接模块交互 + mock 完整工作台页面 + 真实 gatewayd 完整页面）。
 
   # gateway-desktop 已冻结（2026-11）：
   # 桌面端只服务早期现场调试，现统一由 Web 控制台承担；冻结含义是**不再构建/打包/

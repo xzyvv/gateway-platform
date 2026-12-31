@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
-use tokio::sync::{oneshot, Mutex, Notify};
+use tokio::sync::{oneshot, Mutex, Notify, Semaphore};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -165,6 +165,10 @@ pub struct TransactionPool {
     /// 写指令也始终有槽位可用，不会因为「池满」被立即拒绝。
     /// 只做「保证有位置」，不改变 socket 上真正的并发上限。
     reserved_control: usize,
+    /// 为调试读保留的槽位数（普通采集并发上限会扣掉它）。
+    reserved_debug: usize,
+    /// 调试读单飞闸门：同一连接池最多 1 笔调试事务在途，避免调试批量/多标签并发打满池。
+    debug_gate: Arc<Semaphore>,
     next_tx_id: AtomicU16,
     active: Arc<Mutex<HashMap<u16, PendingTx>>>,
     /// 写半边。None 表示未绑定 socket（new 构造）。
@@ -187,7 +191,7 @@ pub struct TransactionPool {
 // 控制事务保留槽位的公式统一放在 `south::bus::reserved_control_slots`：
 // 采集侧的并发信号量（`BusManager::read_concurrency`）必须用同一份公式，
 // 否则两侧上限不一致，多出来的并发会提交即 Busy（P0-1）。
-use crate::south::bus::reserved_control_slots;
+use crate::south::bus::{reserved_control_slots, reserved_debug_slots};
 
 impl TransactionPool {
     /// 仅创建 waiter 注册表，不绑定 socket。
@@ -196,6 +200,8 @@ impl TransactionPool {
         Arc::new(Self {
             max_concurrent,
             reserved_control: reserved_control_slots(max_concurrent),
+            reserved_debug: reserved_debug_slots(max_concurrent),
+            debug_gate: Arc::new(Semaphore::new(1)),
             next_tx_id: AtomicU16::new(1),
             active: Arc::new(Mutex::new(HashMap::new())),
             writer: None,
@@ -215,6 +221,8 @@ impl TransactionPool {
         let pool = Arc::new(Self {
             max_concurrent,
             reserved_control: reserved_control_slots(max_concurrent),
+            reserved_debug: reserved_debug_slots(max_concurrent),
+            debug_gate: Arc::new(Semaphore::new(1)),
             next_tx_id: AtomicU16::new(1),
             active: active.clone(),
             writer: Some(Arc::new(Mutex::new(write_half))),
@@ -278,9 +286,38 @@ impl TransactionPool {
         control: bool,
         frame_sent: Option<&AtomicBool>,
     ) -> Result<Vec<u8>, TransactionError> {
+        self.submit_with_priority_and_sent_role(request, control, false, frame_sent)
+            .await
+    }
+
+    /// 同 [`Self::submit_with_priority_and_sent`]，并区分调试读（B7）。
+    ///
+    /// 调试读：
+    /// - 同池单飞（`debug_gate` 仅 1 permit），避免多标签/批量并发打满连接池；
+    /// - 可使用普通采集额度之外的保留调试槽（`max_concurrent - reserved_control`），
+    ///   但不占用控制写保留槽；普通采集准入上限相应扣掉 `reserved_debug`。
+    pub async fn submit_with_priority_and_sent_role(
+        &self,
+        request: ModbusRequest,
+        control: bool,
+        debug: bool,
+        frame_sent: Option<&AtomicBool>,
+    ) -> Result<Vec<u8>, TransactionError> {
         if self.is_closed() {
             return Err(TransactionError::Disconnected);
         }
+        // 调试读单飞：同一连接池最多 1 笔调试事务在途；permit 随 future 结束/取消释放。
+        let _debug_permit = if debug {
+            Some(
+                self.debug_gate
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| TransactionError::Disconnected)?,
+            )
+        } else {
+            None
+        };
         let writer = self
             .writer
             .as_ref()
@@ -291,9 +328,13 @@ impl TransactionPool {
         //    池满时最多等待 SLOT_WAIT_MAX，且不超过本次事务截止时间的 1/4，
         //    避免等待把后续「写 + 等响应」的预算吃光。
         let wait_budget = SLOT_WAIT_MAX.min(request.deadline / 4);
-        let (tx_id, reply_rx) = self
-            .acquire_slot(control, wait_budget, request.slave_id)
-            .await?;
+        let (tx_id, reply_rx) = if debug {
+            self.acquire_slot_role(control, true, wait_budget, request.slave_id)
+                .await?
+        } else {
+            self.acquire_slot(control, wait_budget, request.slave_id)
+                .await?
+        };
         // 取消安全：后续任意 await 点被 drop 时回收 waiter 与槽位；正常路径
         // 已移除 waiter，Drop 中 remove 返回 None 不会重复释放。
         let _pending_guard = PendingTxGuard {
@@ -413,10 +454,30 @@ impl TransactionPool {
         wait_budget: Duration,
         slave_id: u8,
     ) -> Result<(u16, oneshot::Receiver<Result<Vec<u8>, TransactionError>>), TransactionError> {
+        self.acquire_slot_role(control, false, wait_budget, slave_id)
+            .await
+    }
+
+    /// 带角色（控制/调试/普通）的槽位准入。
+    ///
+    /// - 控制：可用满 `max_concurrent`；
+    /// - 调试：可用 `max_concurrent - reserved_control`（含保留调试槽，不占控制槽）；
+    /// - 普通采集：只能用 `max_concurrent - reserved_control - reserved_debug`。
+    pub(crate) async fn acquire_slot_role(
+        &self,
+        control: bool,
+        debug: bool,
+        wait_budget: Duration,
+        slave_id: u8,
+    ) -> Result<(u16, oneshot::Receiver<Result<Vec<u8>, TransactionError>>), TransactionError> {
         let limit = if control {
             self.max_concurrent
-        } else {
+        } else if debug {
             self.max_concurrent.saturating_sub(self.reserved_control)
+        } else {
+            self.max_concurrent
+                .saturating_sub(self.reserved_control)
+                .saturating_sub(self.reserved_debug)
         }
         .max(1);
         let deadline = tokio::time::Instant::now() + wait_budget;

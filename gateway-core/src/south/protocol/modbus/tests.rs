@@ -394,26 +394,32 @@ async fn pool_waits_for_slot_instead_of_failing_immediately() {
 
 #[tokio::test]
 async fn pool_control_transaction_reserves_slots_under_pressure() {
-    // 8 槽池：普通事务上限 6，控制事务上限 8
+    // 8 槽池：普通事务上限 5（扣 2 控制保留 + 1 调试保留），调试上限 6，控制上限 8
     let pool = TransactionPool::new(8);
     let mut held = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..5 {
         held.push(
             pool.acquire_slot(false, Duration::from_millis(10), 1)
                 .await
                 .unwrap(),
         );
     }
-    // 普通事务再来一个：必须等不到（上限 6 已满）
+    // 普通事务再来一个：必须等不到（上限 5 已满）
     assert!(pool
         .acquire_slot(false, Duration::from_millis(20), 1)
         .await
         .is_err());
+    // 调试读可用保留槽，不占控制保留槽
+    let debug_slot = pool
+        .acquire_slot_role(false, true, Duration::from_millis(20), 1)
+        .await
+        .expect("调试读应能使用保留调试槽");
     // 控制事务仍有保留槽可用
     assert!(pool
         .acquire_slot(true, Duration::from_millis(20), 1)
         .await
         .is_ok());
+    drop((held, debug_slot));
 }
 
 /// 响应 unit_id 与请求的从站地址不一致 → 该事务按 Malformed 失败。

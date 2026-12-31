@@ -9,6 +9,8 @@
  * 可用 CHROME_PATH 指定浏览器；默认搜索 Playwright 缓存与系统 Chrome/Edge。
  */
 import http from 'node:http';
+import net from 'node:net';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +19,126 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(HERE, '..');
+const REPO_ROOT = path.resolve(WEB_ROOT, '..');
+const CONFIG_TEMPLATE = path.join(REPO_ROOT, 'config.json');
+const TEMPLATE_BUILTIN_SRC = path.join(REPO_ROOT, 'templates', 'builtin');
+const PATH_ENV_VARS = [
+  'GATEWAY_CONFIG_PATH', 'GATEWAY_DB_PATH', 'GATEWAY_OUTBOX_DB', 'GATEWAY_VERSION_DB',
+  'GATEWAY_LICENSE_CLOCK_DB', 'GATEWAY_WATCHDOG_STATE', 'GATEWAY_DIAG_LOG', 'GATEWAY_LOG_DIR',
+  'GATEWAY_AUDIT_LOG', 'GATEWAY_CERT_DIR', 'GATEWAY_OTA_STAGING', 'GATEWAY_TEMPLATE_BUILTIN',
+  'GATEWAY_TEMPLATE_CUSTOM', 'GATEWAY_WEB_DIR',
+];
+
+function findGatewayd() {
+  const candidates = [];
+  if (process.env.GATEWAYD_BIN) candidates.push(process.env.GATEWAYD_BIN);
+  const exe = process.platform === 'win32' ? 'gatewayd.exe' : 'gatewayd';
+  candidates.push(path.join(REPO_ROOT, 'target', 'debug', exe));
+  candidates.push(path.join(REPO_ROOT, 'target', 'release', exe));
+  for (const c of candidates) if (fs.existsSync(c)) return c;
+  return '';
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+function copyDir(src, dst) {
+  if (!fs.existsSync(src)) return;
+  fs.mkdirSync(dst, { recursive: true });
+  for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
+    const from = path.join(src, ent.name);
+    const to = path.join(dst, ent.name);
+    if (ent.isDirectory()) copyDir(from, to);
+    else fs.copyFileSync(from, to);
+  }
+}
+
+async function stopProc(proc) {
+  if (!proc || proc.exitCode !== null) return;
+  const exited = new Promise((resolve) => proc.once('exit', resolve));
+  proc.kill();
+  const timeout = new Promise((resolve) => setTimeout(resolve, 5000));
+  const raced = await Promise.race([exited, timeout]);
+  if (raced === undefined && proc.exitCode === null) {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+    } else {
+      proc.kill('SIGKILL');
+    }
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 3000))]);
+  }
+}
+
+async function spawnRealGateway(binary) {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gw-browser-real-'));
+  const configPath = path.join(workDir, 'config.json');
+  const outLog = path.join(workDir, 'gatewayd.out.log');
+  const errLog = path.join(workDir, 'gatewayd.err.log');
+  const port = await freePort();
+  const cfg = JSON.parse(fs.readFileSync(CONFIG_TEMPLATE, 'utf8'));
+  /* 与 regression.mjs 同口径：夹具两条点位 address 重复，启动前修正为合法地址 */
+  cfg.points = cfg.points.slice(0, 2);
+  cfg.points[0].address = '30001';
+  cfg.points[0].writable = false;
+  cfg.points[1].address = '40002';
+  cfg.points[1].function_code = 6;
+  cfg.points[1].writable = true;
+  cfg.web.listen_addr = `127.0.0.1:${port}`;
+  cfg.web.allow_anon_read = false;
+  cfg.web.api_token = 'browser-e2e-' + crypto.randomBytes(16).toString('hex');
+  fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf8');
+  const builtinDir = path.join(workDir, 'templates', 'builtin');
+  const customDir = path.join(workDir, 'templates', 'custom');
+  copyDir(TEMPLATE_BUILTIN_SRC, builtinDir);
+  fs.mkdirSync(customDir, { recursive: true });
+  const env = { ...process.env };
+  for (const name of PATH_ENV_VARS) delete env[name];
+  env.GATEWAY_CONFIG_PATH = configPath;
+  env.GATEWAY_TEMPLATE_BUILTIN = builtinDir;
+  env.GATEWAY_TEMPLATE_CUSTOM = customDir;
+  env.GATEWAY_WEB_DIR = WEB_ROOT;
+  const outFd = fs.openSync(outLog, 'a');
+  const errFd = fs.openSync(errLog, 'a');
+  const proc = spawn(binary, [], { cwd: workDir, env, stdio: ['ignore', outFd, errFd], windowsHide: true });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const deadline = Date.now() + 30000;
+    let live = false;
+    while (Date.now() < deadline) {
+      if (proc.exitCode !== null) {
+        const errText = fs.existsSync(errLog) ? fs.readFileSync(errLog, 'utf8').slice(-1500) : '';
+        throw new Error(`真实 gatewayd 启动后立即退出（ExitCode=${proc.exitCode}）\n${errText}`);
+      }
+      try {
+        const res = await fetch(`${baseUrl}/health/live`);
+        if (res.status === 200) { live = true; break; }
+      } catch { /* 尚未就绪 */ }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    if (!live) throw new Error('真实 gatewayd 30s 内 /health/live 未就绪');
+  } catch (err) {
+    await stopProc(proc);
+    throw err;
+  } finally {
+    fs.closeSync(outFd);
+    fs.closeSync(errFd);
+  }
+  return { proc, baseUrl, workDir, errLog };
+}
+
+async function cleanupRealGateway(gw) {
+  if (!gw) return;
+  await stopProc(gw.proc);
+  try { fs.rmSync(gw.workDir, { recursive: true, force: true }); } catch { /* ignore */ }
+}
 
 function findChrome() {
   const direct = [process.env.CHROME_PATH, process.env.CHROMIUM_PATH].filter(Boolean);
@@ -381,7 +503,7 @@ function fullPageStubScript() {
 }
 
 async function runFullPageTests(cdp, baseUrl) {
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: fullPageStubScript() });
+  const preload = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: fullPageStubScript() });
   cdp.pageErrors.length = 0;
   cdp.consoleErrors.length = 0;
   await cdp.send('Page.navigate', { url: baseUrl + '/workbench-ui.html?api=live' });
@@ -435,9 +557,20 @@ async function runFullPageTests(cdp, baseUrl) {
     var confirmOpen = !!(document.getElementById('gwConfirmMask') && document.getElementById('gwConfirmMask').classList.contains('open'));
     var cancelBtn = document.getElementById('gwConfirmCancel');
     if (cancelBtn) cancelBtn.click();
+    await new Promise(function(r){ setTimeout(r, 40); });
+
+    /* 后端暂停列表为空但本地仍是旧缓存：点击恢复后应同步清空本地状态 */
+    window.__fullPaused = [];
+    window.__GwLiveState.pausedBuses = new Set(['bus1']);
+    runtime.collect = false;
+    if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
+    document.getElementById('btnCollect').click();
+    await new Promise(function(r){ setTimeout(r, 150); });
+    var pausedAfterEmpty = Array.from(window.__GwLiveState.pausedBuses || []);
     return {
       frozen: frozen, resumed: resumed, confirmText: confirmText, confirmOpen: confirmOpen,
-      pausedFetched: window.__fullFetchLog.indexOf('/api/buses/paused') >= 0
+      pausedFetched: window.__fullFetchLog.indexOf('/api/buses/paused') >= 0,
+      pausedAfterEmpty: pausedAfterEmpty
     };
   })()`);
   check('完整工作台页面：实时刷新开关联动轮询、恢复确认使用后端实时暂停列表', () => {
@@ -446,11 +579,15 @@ async function runFullPageTests(cdp, baseUrl) {
     if (!fullInteraction.pausedFetched) throw new Error('恢复确认前未重新拉取暂停总线列表');
     if (!fullInteraction.confirmOpen) throw new Error('恢复采集确认框未打开');
     if (fullInteraction.confirmText.indexOf('bus-extra') < 0) throw new Error('确认框未展示后端实时暂停列表：' + fullInteraction.confirmText);
+    if (fullInteraction.pausedAfterEmpty.length !== 0) throw new Error('后端暂停列表为空时未同步清空本地状态：' + JSON.stringify(fullInteraction.pausedAfterEmpty));
   });
   check('完整工作台页面运行期无未捕获异常 / console.error', () => {
     if (cdp.pageErrors.length) throw new Error('页面异常：' + cdp.pageErrors.join('; '));
     if (cdp.consoleErrors.length) throw new Error('console.error：' + cdp.consoleErrors.join('; '));
   });
+  if (preload && preload.identifier) {
+    await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: preload.identifier });
+  }
   return results;
 }
 
@@ -667,7 +804,84 @@ async function runTests(cdp, baseUrl) {
     if (cdp.consoleErrors.length) throw new Error('console.error：' + cdp.consoleErrors.join('; '));
   });
   const fullResults = await runFullPageTests(cdp, baseUrl);
-  return results.concat(fullResults);
+  const realResults = await runRealPageTests(cdp);
+  return results.concat(fullResults, realResults);
+}
+
+async function runRealPageTests(cdp) {
+  const binary = findGatewayd();
+  if (!binary) {
+    if (process.env.E2E_REQUIRE_REAL === '1') {
+      throw new Error('E2E_REQUIRE_REAL=1 但未找到 gatewayd，请先 cargo build -p gatewayd 或设置 GATEWAYD_BIN');
+    }
+    console.log('SKIP  真实 gatewayd 完整页面 e2e（未找到 gatewayd，可设置 GATEWAYD_BIN 或 cargo build -p gatewayd）');
+    return [];
+  }
+  let gw = null;
+  const results = [];
+  const check = (name, fn) => {
+    try { fn(); results.push({ name, ok: true }); console.log('PASS  ' + name); }
+    catch (e) { results.push({ name, ok: false, error: e.message }); console.error('FAIL  ' + name + ' :: ' + e.message); process.exitCode = 1; }
+  };
+  try {
+    gw = await spawnRealGateway(binary);
+    const loginRes = await fetch(gw.baseUrl + '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'admin' }),
+    });
+    if (!loginRes.ok) throw new Error('真实 gatewayd 登录失败：status=' + loginRes.status);
+    const setCookie = loginRes.headers.get('set-cookie') || '';
+    const cookiePair = setCookie.split(';')[0] || '';
+    const eq = cookiePair.indexOf('=');
+    if (eq <= 0) throw new Error('真实 gatewayd 登录未返回会话 Cookie：' + setCookie.slice(0, 120));
+    await cdp.send('Network.enable');
+    await cdp.send('Network.setCookie', {
+      name: cookiePair.slice(0, eq), value: cookiePair.slice(eq + 1), url: gw.baseUrl, path: '/',
+    });
+    cdp.pageErrors.length = 0;
+    cdp.consoleErrors.length = 0;
+    await cdp.send('Page.navigate', { url: gw.baseUrl + '/?api=live' });
+    const evalJs = (code) => cdp.evaluate(code);
+    let ready = false;
+    for (let i = 0; i < 150; i++) {
+      try {
+        ready = await evalJs("typeof GwLiveBridge !== 'undefined' && !!(window.__GwLiveState && window.__GwLiveState.ready)");
+        if (ready) break;
+      } catch (e) { /* 页面加载中 */ }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!ready) throw new Error('真实 gatewayd 页面未完成 live 初始化');
+    await new Promise((r) => setTimeout(r, 300));
+    const info = await evalJs(`(function(){
+      var mask = document.getElementById('loginMask');
+      return {
+        mode: document.documentElement.dataset.apiMode,
+        loginHidden: !mask || mask.hidden === true,
+        btnCollect: !!document.getElementById('btnCollect'),
+        btnLiveRefresh: !!document.getElementById('btnLiveRefresh'),
+        pointRows: document.querySelectorAll('#pointRows tr').length,
+        revision: window.__GwLiveState && window.__GwLiveState.remoteCfg ? window.__GwLiveState.remoteCfg.revision : null
+      };
+    })()`);
+    check('真实 gatewayd 完整页面：登录态恢复、live 初始化、真实点位表渲染', () => {
+      if (info.mode !== 'live') throw new Error('未进入 live 模式：' + info.mode);
+      if (!info.loginHidden) throw new Error('真实登录态下登录遮罩未隐藏');
+      if (!info.btnCollect || !info.btnLiveRefresh) throw new Error('顶部采集/刷新控件缺失');
+      if (!(info.pointRows >= 2)) throw new Error('真实配置点位未渲染：' + info.pointRows);
+      if (info.revision === null) throw new Error('未加载真实 /api/config');
+    });
+    check('真实 gatewayd 页面运行期无未捕获异常 / console.error', () => {
+      if (cdp.pageErrors.length) throw new Error('页面异常：' + cdp.pageErrors.join('; '));
+      if (cdp.consoleErrors.length) throw new Error('console.error：' + cdp.consoleErrors.join('; '));
+    });
+  } catch (err) {
+    console.error('FAIL  真实 gatewayd 完整页面 e2e :: ' + (err && err.message ? err.message : err));
+    process.exitCode = 1;
+  } finally {
+    await cleanupRealGateway(gw);
+  }
+  return results;
 }
 
 async function main() {
