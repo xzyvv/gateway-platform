@@ -496,6 +496,7 @@
     state.overviewCache = { stats:null, busLoad:null, health:null, trend:null, at:0, attemptedAt:0, failed:false };
     state.alarmCache = null;
     state.writeTargets = [];
+    state.writeGen = (state.writeGen || 0) + 1;   /* 作废退出前在途写入/读回，避免旧会话回写界面 */
     state.pushFailed = false;
     state.pushError = '';
     clearModels();

@@ -20,6 +20,25 @@
     Object.keys(deviceMeta).forEach(k => delete deviceMeta[k]);
     Object.keys(devicePoints).forEach(k => delete devicePoints[k]);
     state.pointIndex.clear();
+    /* 切换会话/重建模型时清空冻结期间的实时缓存、调试读队列与总线负载缓存，
+       避免旧会话的数据或旧点位请求串入新模型 */
+    pendingRealtime.clear();
+    if(state.debugRead){
+      const oldRead = state.debugRead;
+      if(oldRead.timer){ try{ clearTimeout(oldRead.timer); }catch(e){} }
+      const pending = [];
+      if(oldRead.running) pending.push(oldRead.running);
+      if(Array.isArray(oldRead.queue)) oldRead.queue.forEach(r => pending.push(r));
+      pending.forEach(r => {
+        if(r && typeof r._resolve === 'function'){
+          const fn = r._resolve;
+          r._resolve = null;
+          try{ fn(null); }catch(e){}
+        }
+      });
+      state.debugRead = { running: null, queue: [], timer: 0, lastStartAt: new Map() };
+    }
+    if(state.busLoadCache) state.busLoadCache = { at: 0, list: null, loading: null };
   }
 
   function ensureChannel(busKey, protoHint){

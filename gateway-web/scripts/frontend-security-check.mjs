@@ -4132,6 +4132,22 @@ check('调试读减负（A1-A5）：默认缓存值、防抖限流、批量读�
   assert.ok(dpStart > 0 && dp.includes('enqueueDebugRead') && !dp.includes('GwApi.readPoint'), '立即读取未走限流队列');
 });
 
+check('调试读减负边界修复：会话切换清理、写弹窗竞态、A4 不重复读回且走限流', () => {
+  const ops = read('live-bridge-ops.js');
+  const lbm = read('live-bridge-model.js');
+  const lb = read('live-bridge.js');
+  assert.ok(lbm.includes('pendingRealtime.clear();') && lbm.includes("typeof r._resolve === 'function'"), 'clearModels 未清理冻结实时缓存/调试读队列');
+  assert.ok(lbm.includes("state.debugRead = { running: null, queue: [], timer: 0, lastStartAt: new Map() };"), 'clearModels 未重置调试读状态');
+  assert.ok(ops.includes('if(gen !== state.sessionGen) return [];'), '总线负载缓存响应未做会话代际保护');
+  assert.ok(ops.includes('if(state.writeTargets !== writable || !modal.classList.contains(\'open\')) return;'), '写弹窗负载提示缺少旧回调竞态保护');
+  assert.ok(!ops.includes('GwApi.readPoints(okIds)'), 'A4 写后校验仍直接读回全部成功点位');
+  assert.ok(ops.includes('const needTargets = targets.filter((t, idx) => {') && ops.includes('it.verified === undefined || it.verified === null'), 'A4 未跳过已由后端 verify_readback 校验的点位');
+  assert.ok(ops.includes('kind: \'batch\', ids: needIds, buses: verifyBuses, silent: true, noCoalesce: true'), 'A4 写后读回未走调试读限流队列');
+  assert.ok(ops.includes('function settleDebugReq(req, result)') && ops.includes('if(!req.noCoalesce){'), '限流队列缺少请求结算/不可合并保护');
+  assert.ok(ops.includes('if(gen !== state.sessionGen) return null;'), '调试读结果未做会话代际保护');
+  assert.ok(lb.includes('state.writeGen = (state.writeGen || 0) + 1;'), '退出登录未作废在途写入/读回');
+});
+
 check('采集/监控交互（方案A）：暂停/恢复采集 + 实时刷新视图开关，不新增“开始采集”', () => {
   const html = fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
   const rl = read('runtime-log.js');

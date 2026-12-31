@@ -103,7 +103,8 @@
     const writeBuses = Array.from(new Set(writable.map(t => t.bus).filter(Boolean)));
     if(writeBuses.length){
       getBusLoadCached().then(list => {
-        if(!modal.classList.contains('open')) return;
+        /* 弹窗已关闭或已重新打开为另一批点位：丢弃旧回调，避免旧总线提示覆盖新弹窗 */
+        if(state.writeTargets !== writable || !modal.classList.contains('open')) return;
         const tip = busLoadTip(list, writeBuses);
         if(note && tip) note.textContent = baseNote + ' ' + tip;
       }).catch(() => {});
@@ -217,11 +218,14 @@
     const now = Date.now();
     if(!force && Array.isArray(cache.list) && (now - cache.at) < BUS_LOAD_TTL_MS) return cache.list;
     if(cache.loading) return cache.loading;
+    const gen = state.sessionGen;
     cache.loading = GwApi.getBusLoad().then(list => {
+      /* 会话已切换：丢弃旧会话的负载响应，不写回新会话缓存 */
+      if(gen !== state.sessionGen) return [];
       state.busLoadCache = { at: Date.now(), list: Array.isArray(list) ? list : [], loading: null };
       return state.busLoadCache.list;
     }).catch(() => {
-      cache.loading = null;
+      if(state.busLoadCache === cache) cache.loading = null;
       return Array.isArray(cache.list) ? cache.list : [];
     });
     return cache.loading;
@@ -250,29 +254,43 @@
     if(req.kind === 'batch') return req.buses || [];
     return req.bus ? [req.bus] : [];
   }
-  /* 入队：同总线同时仅 1 个调试读、两次真实读取间隔 >=1s、连续点击合并为最后一次 */
+  function settleDebugReq(req, result){
+    if(!req || typeof req._resolve !== 'function') return;
+    const fn = req._resolve;
+    req._resolve = null;
+    try{ fn(result); }catch(e){}
+  }
+  /* 入队：同总线同时仅 1 个调试读、两次真实读取间隔 >=1s、连续点击合并为最后一次；
+     返回 Promise（写后读回等内部调用可 await 结果）；noCoalesce 请求不会被后续点击合并/丢弃 */
   function enqueueDebugRead(req){
     const L = debugReadState();
     const buses = debugReadBuses(req);
     let coalesced = false;
-    for(let i = L.queue.length - 1; i >= 0; i--){
-      const q = L.queue[i];
-      const qb = debugReadBuses(q);
-      const overlap = qb.some(b => buses.indexOf(b) >= 0);
-      if(overlap || (req.kind === 'batch' && q.kind === 'batch')){
-        L.queue.splice(i, 1);
-        coalesced = true;
+    if(!req.noCoalesce){
+      for(let i = L.queue.length - 1; i >= 0; i--){
+        const q = L.queue[i];
+        if(q && q.noCoalesce) continue;
+        const qb = debugReadBuses(q);
+        const overlap = qb.some(b => buses.indexOf(b) >= 0);
+        if(overlap || (req.kind === 'batch' && q.kind === 'batch')){
+          L.queue.splice(i, 1);
+          settleDebugReq(q, null);
+          coalesced = true;
+        }
+      }
+      if(L.running && !L.running.noCoalesce){
+        const rb = debugReadBuses(L.running);
+        if(rb.some(b => buses.indexOf(b) >= 0)) coalesced = true;
       }
     }
-    if(L.running){
-      const rb = debugReadBuses(L.running);
-      if(rb.some(b => buses.indexOf(b) >= 0)) coalesced = true;
-    }
-    L.queue.push(req);
-    if(coalesced && typeof toast === 'function'){
-      toast('已合并为最新一次读取（同一总线同时仅 1 个调试读，最小间隔 ' + (READ_MIN_INTERVAL_MS / 1000) + 's）');
-    }
-    pumpDebugReads();
+    return new Promise(resolve => {
+      req._resolve = resolve;
+      L.queue.push(req);
+      if(coalesced && typeof toast === 'function'){
+        toast('已合并为最新一次读取（同一总线同时仅 1 个调试读，最小间隔 ' + (READ_MIN_INTERVAL_MS / 1000) + 's）');
+      }
+      pumpDebugReads();
+    });
   }
   function pumpDebugReads(){
     const L = debugReadState();
@@ -294,16 +312,19 @@
     const startedAt = Date.now();
     debugReadBuses(head).forEach(b => L.lastStartAt.set(b, startedAt));
     L.running = head;
-    const done = () => {
-      L.running = null;
+    const done = (result) => {
+      if(L.running === head) L.running = null;
+      settleDebugReq(head, result);
       pumpDebugReads();
     };
     const run = head.kind === 'batch' ? runDebugBatchRead(head) : runDebugSingleRead(head);
     Promise.resolve(run).catch(err => {
-      if(typeof toast === 'function') toast('读取失败：' + ((err && err.message) || '未知错误'));
-    }).then(done, done);
+      if(!head.silent && typeof toast === 'function') toast('读取失败：' + ((err && err.message) || '未知错误'));
+      return null;
+    }).then(done, () => done(null));
   }
   async function runDebugSingleRead(req){
+    const gen = state.sessionGen;
     const pid = req.pid;
     const p = req.point || {};
     try{
@@ -311,6 +332,7 @@
         GwApi.readPoint(pid),
         getBusLoadCached().catch(() => null)
       ]);
+      if(gen !== state.sessionGen) return null;
       if(res && res.status === 'ok'){
         updateModelPointFromRead(pid, res);
         const unit = (p.unit && p.unit !== '—') ? (' ' + p.unit) : '';
@@ -324,21 +346,29 @@
         const retryHint = (res && res.retryable === true) ? '（可重试）' : '';
         if(typeof toast === 'function') toast('读取失败：' + (asText(res && res.error) || '未知错误') + catHint + retryHint);
       }
+      return res;
     }catch(err){
-      if(typeof toast === 'function') toast('读取失败：' + ((err && err.message) || '未知错误'));
+      if(gen === state.sessionGen && typeof toast === 'function') toast('读取失败：' + ((err && err.message) || '未知错误'));
+      return null;
     }finally{
-      if(typeof applyPointRuntime === 'function') applyPointRuntime();
-      try{ await refreshStatus(); }catch(e){}
+      if(gen === state.sessionGen){
+        if(typeof applyPointRuntime === 'function') applyPointRuntime();
+        try{ await refreshStatus(); }catch(e){}
+      }
     }
   }
   async function runDebugBatchRead(req){
+    const gen = state.sessionGen;
     const ids = req.ids || [];
+    const silent = !!req.silent;
     try{
       const [rb, loadList] = await Promise.all([
         GwApi.readPoints(ids),
-        getBusLoadCached().catch(() => null)
+        silent ? Promise.resolve(null) : getBusLoadCached().catch(() => null)
       ]);
-      const list = (rb && Array.isArray(rb.results)) ? rb.results : [];
+      if(gen !== state.sessionGen) return null;
+      if(!rb || !Array.isArray(rb.results)) return null;
+      const list = rb.results;
       let okN = 0;
       let failN = 0;
       list.forEach(item => {
@@ -346,13 +376,19 @@
         updateModelPointFromRead(asText(item.point_id), item);
         if(item.status === 'ok') okN++; else failN++;
       });
-      const tip = busLoadTip(loadList, req.buses || []);
-      if(typeof toast === 'function') toast('批量读取完成：成功 ' + okN + ' 条' + (failN ? '，失败 ' + failN + ' 条' : '') + '（共 ' + ids.length + ' 个测点）' + (tip ? '；' + tip : ''));
+      if(!silent){
+        const tip = busLoadTip(loadList, req.buses || []);
+        if(typeof toast === 'function') toast('批量读取完成：成功 ' + okN + ' 条' + (failN ? '，失败 ' + failN + ' 条' : '') + '（共 ' + ids.length + ' 个测点）' + (tip ? '；' + tip : ''));
+      }
+      return list;
     }catch(err){
-      if(typeof toast === 'function') toast('批量读取失败：' + ((err && err.message) || '未知错误'));
+      if(gen === state.sessionGen && !silent && typeof toast === 'function') toast('批量读取失败：' + ((err && err.message) || '未知错误'));
+      return null;
     }finally{
-      if(typeof applyPointRuntime === 'function') applyPointRuntime();
-      try{ await refreshStatus(); }catch(e){}
+      if(!silent && gen === state.sessionGen){
+        if(typeof applyPointRuntime === 'function') applyPointRuntime();
+        try{ await refreshStatus(); }catch(e){}
+      }
     }
   }
   /* 幂等键只与「本次写入内容（有序 writes）+ operator」绑定：
@@ -424,20 +460,34 @@
         const hit = results.find(r => r && (asText(r.point_id) === t.pid));
         return hit || { point_id: t.pid, status: 'error', outcome: 'failed', error: '后端未返回该点位结果' };
       });
-      /* A4：写后校验按需开启——仅勾选时对成功点位做一次批量读回（默认不额外占用总线） */
+      /* A4：写后校验按需开启——只对后端未做读回校验（verified 缺失）的成功点位，
+         通过调试读限流队列执行一次批量读回；后端已 verify_readback 的条目不重复读 */
       let verifyNote = '';
       if(verifyOn){
-        const okIds = resultItems.filter(x => x && x.status === 'ok').map(x => asText(x.point_id)).filter(Boolean);
-        if(okIds.length){
-          try{
-            const rb = await GwApi.readPoints(okIds);
-            if(gen !== state.writeGen) return;
-            const rlist = (rb && Array.isArray(rb.results)) ? rb.results : [];
+        const needTargets = targets.filter((t, idx) => {
+          const it = resultItems[idx];
+          return it && it.status === 'ok' && (it.verified === undefined || it.verified === null);
+        });
+        const needIds = needTargets.map(t => asText(t.pid)).filter(Boolean);
+        if(needIds.length){
+          const verifyBuses = Array.from(new Set(needTargets.map(t => t.bus).filter(Boolean)));
+          const rlist = await enqueueDebugRead({
+            kind: 'batch', ids: needIds, buses: verifyBuses, silent: true, noCoalesce: true
+          });
+          if(gen !== state.writeGen) return;
+          if(!Array.isArray(rlist)){
+            verifyNote = '写后读回校验已取消或失败';
+          }else{
             const byId = new Map(rlist.map(r => [asText(r && r.point_id), r]));
             resultItems = resultItems.map((it, idx) => {
-              if(!it || it.status !== 'ok') return it;
+              if(!it || it.status !== 'ok' || (it.verified !== undefined && it.verified !== null)) return it;
               const hit = byId.get(asText(it.point_id));
-              if(!hit) return it;
+              if(!hit){
+                return Object.assign({}, it, {
+                  verified: false,
+                  error: (it.error ? it.error + '；' : '') + '写后读回缺少结果'
+                });
+              }
               const t = targets[idx] || {};
               if(hit.status === 'ok'){
                 const target = Number(t.writeValue);
@@ -452,8 +502,6 @@
                 error: (it.error ? it.error + '；' : '') + '写后读回失败：' + asText(hit.error || '未知错误')
               });
             });
-          }catch(rbErr){
-            verifyNote = '写后读回校验失败：' + ((rbErr && rbErr.message) || '未知错误');
           }
         }
       }
