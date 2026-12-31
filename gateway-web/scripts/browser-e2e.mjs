@@ -20,7 +20,11 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(HERE, '..');
 const REPO_ROOT = path.resolve(WEB_ROOT, '..');
-const CONFIG_TEMPLATE = path.join(REPO_ROOT, 'config.json');
+/* 本地 config.json 不入库：CI 新检出没有它时退回出厂配置，再在临时目录补足两条测试点位。 */
+const LOCAL_CONFIG_TEMPLATE = path.join(REPO_ROOT, 'config.json');
+const FACTORY_CONFIG_TEMPLATE = path.join(REPO_ROOT, 'gateway-core', 'deploy', 'config.factory.json');
+const CONFIG_TEMPLATE = process.env.GATEWAY_E2E_CONFIG_TEMPLATE
+  || (fs.existsSync(LOCAL_CONFIG_TEMPLATE) ? LOCAL_CONFIG_TEMPLATE : FACTORY_CONFIG_TEMPLATE);
 const TEMPLATE_BUILTIN_SRC = path.join(REPO_ROOT, 'templates', 'builtin');
 const PATH_ENV_VARS = [
   'GATEWAY_CONFIG_PATH', 'GATEWAY_DB_PATH', 'GATEWAY_OUTBOX_DB', 'GATEWAY_VERSION_DB',
@@ -86,6 +90,13 @@ async function spawnRealGateway(binary) {
   const cfg = JSON.parse(fs.readFileSync(CONFIG_TEMPLATE, 'utf8'));
   /* 与 regression.mjs 同口径：夹具两条点位 address 重复，启动前修正为合法地址 */
   cfg.points = cfg.points.slice(0, 2);
+  if (cfg.points.length < 2) {
+    const base = cfg.points[0];
+    if (!base) throw new Error('e2e 配置模板缺少示例点位：' + CONFIG_TEMPLATE);
+    cfg.points.push({ ...base, id: base.id + '_2', name: (base.name || base.id) + '2', address_num: (base.address_num || 0) + 1 });
+  }
+  cfg.points[0].device_id = null;
+  cfg.points[1].device_id = null;
   cfg.points[0].address = '30001';
   cfg.points[0].writable = false;
   cfg.points[1].address = '40002';
