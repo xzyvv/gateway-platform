@@ -988,8 +988,11 @@ function renderSystemLive(){
     const certUpload = $('#sysCertUpload');
     if(certUpload) certUpload.addEventListener('click', sysOpenCertModal);
   }
-  /* 首次进入或缓存过期时拉取后端只读信息并重绘（软刷新命中时同样要检查过期） */
-  if(!sysLiveBusy && (!cache.at || (Date.now() - cache.at) > 5000)){
+  /* 首次进入或缓存过期时拉取后端只读信息并重绘（软刷新命中时同样要检查过期）。
+     未登录时不能发起加载：loadSystemLiveData 会立即返回未更新的缓存，
+     随后 .then 重绘又会再次进入这里，形成微任务死循环把页面卡死。 */
+  if(!sysLiveBusy && (!cache.at || (Date.now() - cache.at) > 5000)
+     && typeof GwApi !== 'undefined' && GwApi.isAuthenticated){
     sysLiveBusy = true;
     GwLiveBridge.loadSystemLiveData(true).then(() => {
       sysLiveBusy = false;
