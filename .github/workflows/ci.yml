@@ -494,16 +494,17 @@ jobs:
         env:
           GATEWAYD_BIN: target/debug/gatewayd
 
-  # 全协议模拟从站端到端冒烟：Modbus 之外的 8 种协议各跑一遍
+  # 全协议模拟从站端到端冒烟：9 种协议 + 变体/故障/北向混合负载各跑一遍
   # 「真实模拟从站 → 临时配置 → 真实 gatewayd → /api/history 断言」，
   # 每协议含正向目标点 + 邻点 + 反向错地址断言（错地址不得出现目标原值）：
-  #   - 网络类：IEC104 / S7comm / MC / BACnet/IP / OPC UA（模拟服务端 example）
-  #   - 串口类：DLT645 / CJ/T 188 / IEC101（socat PTY + Node 从站模拟器）
+  #   - 网络类：Modbus TCP / IEC104 / S7comm / MC(3E+4E) / BACnet/IP / OPC UA
+  #   - 串口类：DLT645(2007+1997) / CJ/T 188(vendor7+2004) / IEC101 / Modbus RTU 故障注入
+  #   - 北向混合负载：MQTT 下行反控 + 上送/Webhook/outbox 补发/上报策略 + 多协议同进程
   # 与 modbus-rtu-smoke 一样不依赖 check，独立构建并起进程。
   protocol-smoke:
     name: all-protocol e2e smoke
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
 
@@ -526,6 +527,11 @@ jobs:
 
       - name: All-protocol e2e smoke
         run: node scripts/smoke/chain-smoke-protocols.mjs
+        env:
+          GATEWAYD_BIN: target/debug/gatewayd
+
+      - name: North/downlink/mixed-load e2e smoke
+        run: node scripts/smoke/chain-smoke-north.mjs
         env:
           GATEWAYD_BIN: target/debug/gatewayd
 

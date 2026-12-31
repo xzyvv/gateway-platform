@@ -33,6 +33,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startSlave as startModbusTcpSlave } from './modbus-slave.mjs';
+import { startRtuSlave } from './modbus-rtu-slave.mjs';
 import { startDlt645Slave } from './dlt645-slave.mjs';
 import { startCjt188Slave } from './cjt188-slave.mjs';
 import { startIec101Slave } from './iec101-slave.mjs';
@@ -272,6 +273,18 @@ async function performWrite(baseUrl, token, pointId, value, errLog, label) {
   return (Array.isArray(data.results) && data.results[0]) || {};
 }
 
+/** 轮询日志文件（UTF-8）等指定文本出现 */
+async function waitForLogContains(logFile, needle, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      if (fs.readFileSync(logFile, 'utf8').includes(needle)) return;
+    } catch { /* 日志尚未生成 */ }
+    await sleep(200);
+  }
+  fail(`${label}：${timeoutMs}ms 内日志未出现「${needle}」\n--- 日志 ---\n${tail(logFile)}`);
+}
+
 /** 轮询模拟器日志，等指定文本出现（IEC104 控制命令等无读回场景用） */
 async function waitForSimLog(logFile, needle, label) {
   const deadline = Date.now() + 8_000;
@@ -390,29 +403,84 @@ async function waitPtyLinks(socatProc, links, socatErrLog) {
 async function startSerialSlave(kind, workDir, opts = {}) {
   if (process.platform === 'win32') {
     const simPort = process.env.SIM_SERIAL_PORT || 'COM11';
-    const scriptMap = {
-      dlt645: ['dlt645-slave.ps1', ['-Address', '000000000001', '-ValueBytes', '00,00,12,34']],
-      cjt188: ['cjt188-slave.ps1', ['-Address', '00000001234567', '-ValueBytes', '34,12,00,00']],
-      iec101: ['iec101-slave.ps1', ['-Values', '100=42.5,101=-7.25']],
-    };
-    const [file, extra] = scriptMap[kind];
     const logFile = path.join(workDir, `${kind}-slave.log`);
-    const fd = fs.openSync(logFile, 'a');
-    const quietArgs = opts.quiet === false ? [] : ['-Quiet'];
-    const proc = spawn('powershell', [
-      '-NoProfile', '-ExecutionPolicy', 'Bypass',
-      '-File', path.join(SIM_DIR, file),
-      '-Port', simPort, ...quietArgs, ...extra,
-    ], { cwd: workDir, stdio: ['ignore', fd, fd], windowsHide: true });
-    proc.on('error', (err) => { proc._spawnError = err; });
-    fs.closeSync(fd);
-    await sleep(1200);
-    if (proc._spawnError) fail(`串口从站启动失败：${proc._spawnError.message}`);
-    if (proc.exitCode !== null) fail(`串口从站立即退出（ExitCode=${proc.exitCode}）\n--- 日志 ---\n${tail(logFile)}`);
+    const quiet = opts.quiet !== false;
+    const buildArgs = (fault, faultCount) => {
+      if (kind === 'modbus') {
+        return {
+          file: 'modbus-rtu-slave.ps1',
+          extra: [
+            '-SlaveId', String(opts.slaveId ?? 1),
+            '-Holding', (opts.holding ?? [4242, 111]).join(','),
+            '-Input', (opts.input ?? [777]).join(','),
+            '-Fault', fault ?? opts.fault ?? 'none',
+            '-FaultCount', String(faultCount ?? opts.faultCount ?? 1),
+          ],
+        };
+      }
+      if (kind === 'dlt645') {
+        return {
+          file: 'dlt645-slave.ps1',
+          extra: [
+            '-Address', opts.address ?? '000000000001',
+            '-ValueBytes', opts.valueBytes ?? '00,00,12,34',
+            '-Version', opts.version ?? '2007',
+          ],
+        };
+      }
+      if (kind === 'cjt188') {
+        return {
+          file: 'cjt188-slave.ps1',
+          extra: [
+            '-Address', opts.address ?? '00000001234567',
+            '-ValueBytes', opts.valueBytes ?? '34,12,00,00',
+            '-Variant', opts.variant ?? 'vendor7',
+          ],
+        };
+      }
+      return { file: 'iec101-slave.ps1', extra: ['-Values', opts.values ?? '100=42.5,101=-7.25'] };
+    };
+    let proc = null;
+    const spawnPs1 = async (fault, faultCount) => {
+      const { file, extra } = buildArgs(fault, faultCount);
+      const fd = fs.openSync(logFile, 'a');
+      const quietArgs = quiet ? ['-Quiet'] : [];
+      proc = spawn('powershell', [
+        '-NoProfile', '-ExecutionPolicy', 'Bypass',
+        '-File', path.join(SIM_DIR, file),
+        '-Port', simPort, ...quietArgs, ...extra,
+      ], { cwd: workDir, stdio: ['ignore', fd, fd], windowsHide: true });
+      proc.on('error', (err) => { proc._spawnError = err; });
+      fs.closeSync(fd);
+      await sleep(1200);
+      if (proc._spawnError) fail(`串口从站启动失败：${proc._spawnError.message}`);
+      if (proc.exitCode !== null) fail(`串口从站立即退出（ExitCode=${proc.exitCode}）\n--- 日志 ---\n${tail(logFile)}`);
+    };
+    await spawnPs1();
     return {
       gatewayPort: process.env.GATEWAY_SERIAL_PORT || 'COM10',
       logFile,
       close: async () => { await stopProc(proc); await sleep(400); },
+      setFault: async (mode, count = 1) => {
+        await stopProc(proc);
+        await sleep(400);
+        await spawnPs1(mode, count);
+      },
+      requests: () => {
+        try {
+          const matches = fs.readFileSync(logFile, 'latin1').match(/FC\d\d/g);
+          return matches ? matches.length : 0;
+        } catch { return 0; }
+      },
+      logContains: (needle) => {
+        try { return fs.readFileSync(logFile, 'latin1').includes(needle); } catch { return false; }
+      },
+      logCount: (needle) => {
+        try {
+          const content = fs.readFileSync(logFile, 'latin1');
+          return content.split(needle).length - 1;
+        } catch { return 0; }
+      },
     };
   }
 
@@ -429,21 +497,47 @@ async function startSerialSlave(kind, workDir, opts = {}) {
   await waitPtyLinks(socatProc, [gwLink, slaveLink], socatErrLog);
 
   let slave;
-  if (kind === 'dlt645') {
-    slave = await startDlt645Slave({ path: slaveLink, address: '000000000001', valueBytes: '00,00,12,34' });
+  if (kind === 'modbus') {
+    slave = await startRtuSlave({
+      path: slaveLink,
+      slaveId: opts.slaveId ?? 1,
+      holding: opts.holding ?? [4242, 111],
+      input: opts.input ?? [777],
+      fault: opts.fault ?? 'none',
+      faultCount: opts.faultCount ?? 1,
+    });
+  } else if (kind === 'dlt645') {
+    slave = await startDlt645Slave({
+      path: slaveLink,
+      address: opts.address ?? '000000000001',
+      valueBytes: opts.valueBytes ?? '00,00,12,34',
+      version: opts.version ?? '2007',
+    });
   } else if (kind === 'cjt188') {
-    slave = await startCjt188Slave({ path: slaveLink, address: '00000001234567', valueBytes: '34,12,00,00' });
+    slave = await startCjt188Slave({
+      path: slaveLink,
+      address: opts.address ?? '00000001234567',
+      valueBytes: opts.valueBytes ?? '34,12,00,00',
+      variant: opts.variant ?? 'vendor7',
+    });
   } else {
     slave = await startIec101Slave({ path: slaveLink, points: [{ ioa: 100, value: 42.5 }, { ioa: 101, value: -7.25 }] });
   }
   return {
     gatewayPort: gwLink,
     state: slave && slave.state,
+    slave,
     close: async () => {
       if (slave) await slave.close();
       await stopProc(socatProc);
       await sleep(200);
     },
+    setFault: async (mode, count = 1) => {
+      if (slave && typeof slave.setFault === 'function') slave.setFault(mode, count);
+    },
+    requests: () => (slave && slave.stats ? slave.stats.requests : 0),
+    logContains: () => false,
+    logCount: () => 0,
   };
 }
 
@@ -892,6 +986,179 @@ function buildCases() {
       busExtra: { timeout_ms: 1000 },
     },
     {
+      // P2-9：DLT645-1997 国标（数据区无 +0x33 加密、地址高字节在前、帧尾无 0x16）
+      name: 'dlt645-1997',
+      protocol: 'dlt645',
+      simKind: 'dlt645',
+      kind: 'serial',
+      simOpts: { address: '000000000001', valueBytes: '00,00,12,34', version: '1997' },
+      points: [
+        {
+          point: buildPoint({
+            id: 'dlt64597.p1', name: 'DLT645 1997 P1', protocol: 'dlt645', address: '000000000001',
+            data_id: '00010000', data_type: 'u32', byte_order: 'ABCD',
+            writable: true, verify_readback: true, write_min: 0, write_max: 1e9,
+          }),
+          expect: 4660,
+        },
+      ],
+      negative: { id: 'dlt64597.bad', address: '000000000002', data_id: '00010000', data_type: 'u32', byte_order: 'ABCD', forbidden: 4660 },
+      write: { pointId: 'dlt64597.p1', value: 1234, verifyReadback: true, expectHistory: 1234 },
+      busExtra: { variant: '1997', dlt645_version: '1997', timeout_ms: 1000 },
+    },
+    {
+      // P2-9：CJT188-2004 标准方言（DI 2 字节 + SER，数据区无 +0x33 偏移）
+      name: 'cjt188-2004',
+      protocol: 'cjt188',
+      simKind: 'cjt188',
+      kind: 'serial',
+      simOpts: { address: '00000001234567', valueBytes: '34,12,00,00', variant: '2004' },
+      points: [
+        {
+          point: buildPoint({
+            id: 'cjt188_2004.p1', name: 'CJT188 2004 P1', protocol: 'cjt188', address: '00000001234567',
+            data_id: '901F',
+            writable: true, verify_readback: true, write_min: 0, write_max: 1e9,
+          }),
+          expect: 1234,
+        },
+      ],
+      negative: { id: 'cjt188_2004.bad', address: '00000001234568', data_id: '901F', forbidden: 1234 },
+      write: { pointId: 'cjt188_2004.p1', value: 5678, verifyReadback: true, expectHistory: 5678 },
+      busExtra: { variant: '2004', timeout_ms: 1000 },
+    },
+    {
+      // P2-9：MC 4E 帧格式变体（总线 variant=4e，点位/写入与 3E 一致）
+      name: 'mc-4e',
+      protocol: 'mc',
+      kind: 'network',
+      async start(workDir) {
+        const port = await freeTcpPort();
+        const { proc, logFile } = spawnSimCli([path.join(SIM_DIR, 'mc-slave.mjs'), '--port', String(port), '--quiet'], workDir, 'mc-sim.log');
+        await waitTcpOpen('127.0.0.1', port);
+        return { proc, logFile, bus: makeBus('mc', { tcp_addr: `127.0.0.1:${port}`, variant: '4e' }) };
+      },
+      points: [
+        {
+          point: buildPoint({
+            id: 'mc4e.d100', name: 'MC 4E D100', protocol: 'mc', address: 'D100', data_type: 'u16',
+            writable: true, verify_readback: true, write_min: 0, write_max: 65535,
+          }),
+          expect: 1234,
+        },
+        { point: buildPoint({ id: 'mc4e.d0', name: 'MC 4E D0', protocol: 'mc', address: 'D0', data_type: 'u16' }), expect: 42 },
+      ],
+      negative: { id: 'mc4e.d9999', address: 'D9999', data_type: 'u16', forbidden: 1234 },
+      write: { pointId: 'mc4e.d100', value: 4321, verifyReadback: true, expectHistory: 4321 },
+    },
+    {
+      // P2-8：首帧坏 CRC → 网关 ChecksumError 触发 retry_count 重试，第二帧正常并采集成功
+      name: 'rtu-badcrc',
+      protocol: 'modbus',
+      simKind: 'modbus',
+      kind: 'serial',
+      simOpts: { holding: [4242, 111], input: [777], fault: 'badcrc-first', faultCount: 1, quiet: false },
+      points: [
+        {
+          point: buildPoint({
+            id: 'rtu.badcrc.h0', name: 'RTU 坏CRC重试', protocol: 'modbus', address: '40001',
+            slave_id: 1, address_num: 0, function_code: 3, data_type: 'u16', interval: 1,
+          }),
+          expect: 4242,
+        },
+      ],
+      busExtra: { modbus_mode: 'rtu', timeout_ms: 300, retry_count: 2, retry_delay_ms: 50 },
+      custom: async ({ sim }) => {
+        const deadline = Date.now() + 8_000;
+        while (Date.now() < deadline) {
+          const badCrc = sim.slave ? sim.slave.stats.badCrc : sim.logCount('[BADCRC]');
+          if (sim.requests() >= 2 && badCrc >= 1) break;
+          await sleep(200);
+        }
+        const badCrc = sim.slave ? sim.slave.stats.badCrc : sim.logCount('[BADCRC]');
+        if (sim.requests() < 2) fail(`rtu-badcrc：期望至少 2 次请求（含重试），实际 requests=${sim.requests()}`);
+        if (badCrc < 1) fail(`rtu-badcrc：未观测到坏 CRC 应答注入（badCrc=${badCrc}）`);
+        log(`rtu-badcrc: PASS 首帧坏 CRC 触发重试并恢复（requests=${sim.requests()} badCrc=${badCrc}）`);
+      },
+    },
+    {
+      // P2-8：前 2 帧无应答（从站离线/丢帧）→ 超时后 retry_count 重试，第 3 次成功恢复
+      name: 'rtu-silent',
+      protocol: 'modbus',
+      simKind: 'modbus',
+      kind: 'serial',
+      simOpts: { holding: [4242, 111], input: [777], fault: 'silent-first', faultCount: 2, quiet: false },
+      points: [
+        {
+          point: buildPoint({
+            id: 'rtu.silent.h0', name: 'RTU 超时重试', protocol: 'modbus', address: '40001',
+            slave_id: 1, address_num: 0, function_code: 3, data_type: 'u16', interval: 1,
+          }),
+          expect: 4242,
+        },
+      ],
+      busExtra: { modbus_mode: 'rtu', timeout_ms: 300, retry_count: 2, retry_delay_ms: 50 },
+      custom: async ({ sim }) => {
+        const deadline = Date.now() + 8_000;
+        while (Date.now() < deadline) {
+          const dropped = sim.slave ? sim.slave.stats.dropped : sim.logCount('[DROP]');
+          if (sim.requests() >= 3 && dropped >= 2) break;
+          await sleep(200);
+        }
+        const dropped = sim.slave ? sim.slave.stats.dropped : sim.logCount('[DROP]');
+        if (sim.requests() < 3) fail(`rtu-silent：期望至少 3 次请求（1 首次 + 2 重试），实际 requests=${sim.requests()}`);
+        if (dropped < 2) fail(`rtu-silent：未观测到 2 次丢帧注入（dropped=${dropped}）`);
+        log(`rtu-silent: PASS 连续 2 次超时后 retry_count 重试成功恢复（requests=${sim.requests()} dropped=${dropped}）`);
+      },
+    },
+    {
+      // P2-8：从站持续离线 → 连续失败 3 轮后熔断跳过（60s 冷却），配置重载重置熔断 + 从站恢复后采集恢复
+      name: 'rtu-breaker',
+      protocol: 'modbus',
+      simKind: 'modbus',
+      kind: 'serial',
+      skipHistory: true,
+      simOpts: { holding: [4242, 111], input: [777], fault: 'silent', quiet: false },
+      points: [
+        {
+          point: buildPoint({
+            id: 'rtu.h0', name: 'RTU 熔断恢复', protocol: 'modbus', address: '40001',
+            slave_id: 1, address_num: 0, function_code: 3, data_type: 'u16', interval: 1,
+          }),
+          expect: 4242,
+        },
+      ],
+      busExtra: { modbus_mode: 'rtu', timeout_ms: 200, retry_count: 0, retry_delay_ms: 50 },
+      custom: async ({ baseUrl, token, sim, errLog, cfgPath }) => {
+        await waitForLogContains(errLog, 'device breaker opened', 15_000, 'rtu-breaker 熔断打开');
+        await sleep(500); // 等在途轮次结束
+        const before = sim.requests();
+        await sleep(2500);
+        const after = sim.requests();
+        if (after - before > 1) {
+          fail(`rtu-breaker：熔断打开后仍在持续发帧（before=${before} after=${after}）`);
+        }
+        log(`rtu-breaker: PASS 连续失败后熔断跳过（2.5s 内请求 ${before} → ${after}）`);
+
+        // 改磁盘配置触发总线重建（重置熔断状态），同时把从站故障恢复为正常应答
+        const cfgObj = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+        cfgObj.buses[0].timeout_ms = 201;
+        cfgObj.points[0].interval = 2;
+        fs.writeFileSync(cfgPath, JSON.stringify(cfgObj, null, 2), 'utf8');
+        await sim.setFault('none');
+        const rr = await requestJson('POST', `${baseUrl}/api/config/reload`, {
+          headers: { Authorization: `Bearer ${token}` },
+          body: {},
+          timeoutMs: 20_000,
+        });
+        if (rr.status !== 200 || !rr.body || rr.body.code !== 0) {
+          fail(`rtu-breaker：配置重载失败 HTTP=${rr.status} ${rr.raw.slice(0, 400)}`);
+        }
+        await waitForHistory(baseUrl, token, 'rtu.h0', (items) => items.some((it) => approx(it.value, 4242)), errLog, 'rtu-breaker 恢复后采集');
+        log('rtu-breaker: PASS 配置重载重置熔断 + 从站恢复应答 → 采集恢复 4242');
+      },
+    },
+    {
       name: 'iec101',
       kind: 'serial',
       points: [
@@ -927,15 +1194,19 @@ async function runCase(c, binary) {
   let gwProc = null;
   let keep = false;
   try {
+    const proto = c.protocol || c.name;
     let bus;
     if (c.kind === 'network') {
       const started = await c.start(workDir);
       sim = started;
       bus = started.bus;
     } else {
-      const started = await startSerialSlave(c.name, workDir, { quiet: c.name !== 'iec101' });
+      const started = await startSerialSlave(c.simKind || c.name, workDir, {
+        quiet: c.name !== 'iec101',
+        ...(c.simOpts || {}),
+      });
       sim = started;
-      bus = makeBus(c.name, { port_name: started.gatewayPort, ...c.busExtra });
+      bus = makeBus(proto, { port_name: started.gatewayPort, ...c.busExtra });
     }
 
     const cfg = JSON.parse(fs.readFileSync(CONFIG_TEMPLATE, 'utf8'));
@@ -949,7 +1220,7 @@ async function runCase(c, binary) {
     if (c.negative) {
       cfg.points.push(buildPoint({
         id: c.negative.id, name: `negative-${c.negative.id}`, bus: bus.port_name,
-        protocol: c.name, address: c.negative.address,
+        protocol: proto, address: c.negative.address,
         slave_id: c.negative.slave_id ?? null,
         address_num: c.negative.address_num ?? null,
         function_code: c.negative.function_code ?? null,
@@ -993,10 +1264,12 @@ async function runCase(c, binary) {
     await waitForLive(baseUrl, gwProc, errLog);
     log(`${c.name}: gatewayd 就绪（bus=${bus.port_name}），等待采集入队`);
 
-    for (const p of c.points) {
-      const predicate = p.predicate || ((items) => items.some((it) => approx(it.value, p.expect)));
-      await waitForHistory(baseUrl, cfg.web.api_token, p.point.id, predicate, errLog, `${c.name} 采集断言 ${p.point.id}`);
-      log(`${c.name}: PASS ${p.point.id} ${p.desc || `== ${p.expect}`}`);
+    if (!c.skipHistory) {
+      for (const p of c.points) {
+        const predicate = p.predicate || ((items) => items.some((it) => approx(it.value, p.expect)));
+        await waitForHistory(baseUrl, cfg.web.api_token, p.point.id, predicate, errLog, `${c.name} 采集断言 ${p.point.id}`);
+        log(`${c.name}: PASS ${p.point.id} ${p.desc || `== ${p.expect}`}`);
+      }
     }
     if (c.negative) {
       await assertForbiddenAbsent(baseUrl, cfg.web.api_token, c.negative.id, c.negative.forbidden, c.name);
@@ -1039,7 +1312,7 @@ async function runCase(c, binary) {
       }
     }
     if (c.custom) {
-      await c.custom({ baseUrl, token: cfg.web.api_token, sim, errLog, cfg });
+      await c.custom({ baseUrl, token: cfg.web.api_token, sim, errLog, cfg, cfgPath: configPath, workDir });
     }
     return { ok: true };
   } catch (err) {

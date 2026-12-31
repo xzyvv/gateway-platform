@@ -145,8 +145,10 @@ export function startDlt645Slave(opts = {}) {
   } catch { /* 忽略 */ }
 
   const addressHi = parseMeterAddress(opts.address ?? '000000000001');
-  const wireAddr = Buffer.from(addressHi).reverse(); // 2007 低字节在前
   const version = opts.version ?? '2007';
+  // 2007 地址低字节在前；1997 国标高字节在前；1997-addr-le-* 子变体低字节在前
+  const wireAddr = Buffer.from(addressHi);
+  if (!version.startsWith('1997-addr-be') && version !== '1997') wireAddr.reverse();
   const state = {
     wireAddr,
     valuePlain: parseHexBytes(opts.valueBytes ?? '00,00,12,34'),

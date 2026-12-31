@@ -26,6 +26,7 @@ import net from 'node:net';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 const MAX_PACKET_BYTES = 4 * 1024 * 1024;
 const MAX_WEBHOOK_BODY_BYTES = 2 * 1024 * 1024;
@@ -37,6 +38,7 @@ function parseArgs(argv) {
     mqttPort: Number(process.env.MOCK_MQTT_PORT || 1883),
     webhookPort: Number(process.env.MOCK_WEBHOOK_PORT || 18091),
     outDir: process.env.MOCK_OUT_DIR || path.resolve(process.cwd(), 'logs', 'mock-north-consumer'),
+    noPuback: false,
     help: false,
   };
   const needValue = (i, name) => {
@@ -54,6 +56,7 @@ function parseArgs(argv) {
     else if (a === '--mqtt-port') { opts.mqttPort = Number(needValue(i, a)); i++; }
     else if (a === '--webhook-port') { opts.webhookPort = Number(needValue(i, a)); i++; }
     else if (a === '--out') { opts.outDir = path.resolve(needValue(i, a)); i++; }
+    else if (a === '--no-puback') opts.noPuback = true;
     else {
       console.error(`未知参数: ${a}（使用 --help 查看用法）`);
       process.exit(2);
@@ -80,6 +83,7 @@ if (opts.help) {
   --mqtt-port <port>     内置 MQTT Broker 端口，默认 1883；传 0 由系统分配
   --webhook-port <port>  Webhook 接收端口，默认 18091；传 0 由系统分配
   --out <dir>            NDJSON 日志目录，默认 ./logs/mock-north-consumer
+  --no-puback            收到 QoS1/2 PUBLISH 后不回 PUBACK/PUBREC（模拟确认丢失，验证网关 outbox 重放）
   -h, --help             显示帮助
 
 收到报文后可访问：
@@ -111,6 +115,23 @@ const stats = {
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+/**
+ * 解码网关 MQTT 上送载荷：首字节为压缩标志（0x00 明文 JSON / 0x01 gzip）。
+ * 非该信封格式（如普通 JSON 字符串）原样按 UTF-8 返回。
+ */
+function decodeGatewayMqttPayload(buf) {
+  if (buf.length > 1 && buf[0] === 0x00) {
+    const text = buf.subarray(1).toString('utf8');
+    if (/^\s*[[{]/.test(text)) return { text, compressed: false };
+  }
+  if (buf.length > 1 && buf[0] === 0x01) {
+    try {
+      return { text: zlib.gunzipSync(buf.subarray(1)).toString('utf8'), compressed: true };
+    } catch { /* 非法 gzip 则回退原文 */ }
+  }
+  return { text: buf.toString('utf8'), compressed: false };
 }
 
 function remember(entry) {
@@ -255,7 +276,9 @@ function handlePublish(conn, flags, body) {
   if (afterProps === null) throw new Error('PUBLISH 属性长度非法');
   off = afterProps;
   const payloadBuf = body.subarray(off);
-  const payloadText = payloadBuf.toString('utf8');
+  // 网关 MQTT 载荷首字节为压缩标志（0x00 明文 JSON / 0x01 gzip），解码后再记录与断言
+  const decoded = decodeGatewayMqttPayload(payloadBuf);
+  const payloadText = decoded.text;
   const ts = nowIso();
   let json;
   try {
@@ -271,6 +294,7 @@ function handlePublish(conn, flags, body) {
     retain,
     dup,
     bytes: payloadBuf.length,
+    ...(decoded.compressed ? { compressed: true } : {}),
     payload: payloadText,
     ...(json !== undefined ? { json } : {}),
   };
@@ -281,8 +305,12 @@ function handlePublish(conn, flags, body) {
   console.log(`[MQTT 上送] ${ts} topic=${topic.value} qos=${qos} retain=${retain} bytes=${payloadBuf.length}`);
   printPayload('  ', payloadText);
 
-  if (qos === 1) sendAck(conn, 4, packetId, conn.version); // PUBACK
-  else if (qos === 2) sendAck(conn, 5, packetId, conn.version); // PUBREC，PUBREL 到达后回 PUBCOMP
+  if (!opts.noPuback) {
+    if (qos === 1) sendAck(conn, 4, packetId, conn.version); // PUBACK
+    else if (qos === 2) sendAck(conn, 5, packetId, conn.version); // PUBREC，PUBREL 到达后回 PUBCOMP
+  } else {
+    console.log(`[MQTT 不回 PUBACK] ${ts} topic=${topic.value} packetId=${packetId}（--no-puback 模拟确认丢失）`);
+  }
   // 按 Broker 语义转发给所有匹配订阅（含发布者自身订阅，支持反向控制环回调试）
   const delivered = publishFromBroker(topic.value, payloadBuf, qos, retain);
   if (delivered > 0) {

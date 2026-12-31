@@ -33,6 +33,9 @@ param(
     [string]$Holding = '100,200',
     [Alias('Input')]
     [string]$InputRegisters = '4242,111',
+    [ValidateSet('none', 'silent', 'badcrc', 'silent-first', 'badcrc-first')]
+    [string]$Fault = 'none',
+    [int]$FaultCount = 1,
     [switch]$SelfTest,
     [switch]$Quiet,
     [switch]$Help
@@ -59,6 +62,9 @@ Modbus RTU 从站模拟器（Windows PowerShell 5.1，零依赖，仅用 System.
   -SlaveId <id>       从站地址（1~247），默认 1
   -Holding <list>     保持寄存器初值（逗号分隔，地址从 0 起），默认 "100,200"
   -Input <list>       输入寄存器初值（逗号分隔，地址从 0 起），默认 "4242,111"
+  -Fault <mode>       故障注入：none(默认)/silent(全部不应答)/badcrc(全部坏 CRC)/
+                      silent-first(前 FaultCount 次不应答)/badcrc-first(前 FaultCount 次坏 CRC)
+  -FaultCount <n>     -Fault 为 *-first 模式时的注入次数，默认 1
   -SelfTest           不打开串口，运行内置帧级自测（FC03/04/06/16、CRC 错与非本站地址忽略）
   -Quiet              关闭运行期请求日志（仅保留启动信息）
   -Help               显示本帮助
@@ -856,6 +862,7 @@ try {
 $rxBuffer = New-Object 'System.Collections.Generic.List[byte]'
 $rxChunk = New-Object 'byte[]' 256
 $lastRxTick = [Environment]::TickCount
+$faultRemaining = $FaultCount
 
 try {
     Write-Host '串口已打开，正在监听 Modbus RTU 请求（按 Ctrl+C 退出）...' -ForegroundColor Green
@@ -878,8 +885,24 @@ try {
         foreach ($frame in $frames) {
             $resp = Invoke-SlaveRequest -Frame $frame -State $state
             if ($null -ne $resp) {
-                $serial.Write($resp, 0, $resp.Length)
-                if (-not $Quiet) { Write-RequestLog -Frame $frame -Response $resp }
+                $sendResp = $resp
+                $tsFault = Get-Date -Format 'HH:mm:ss.fff'
+                if ($Fault -eq 'silent' -or ($Fault -eq 'silent-first' -and $faultRemaining -gt 0)) {
+                    if ($Fault -eq 'silent-first') { $faultRemaining-- }
+                    Write-Host ("[{0}] [DROP] FC{1:D2} 请求已丢弃（Fault={2}，剩余={3}）" -f $tsFault, [int]$frame[1], $Fault, $faultRemaining)
+                    $sendResp = $null
+                } elseif ($Fault -eq 'badcrc' -or ($Fault -eq 'badcrc-first' -and $faultRemaining -gt 0)) {
+                    if ($Fault -eq 'badcrc-first') { $faultRemaining-- }
+                    $corrupt = New-Object byte[] $resp.Length
+                    [Array]::Copy($resp, $corrupt, $resp.Length)
+                    $corrupt[$corrupt.Length - 1] = [byte](($corrupt[$corrupt.Length - 1]) -bxor 0xFF)
+                    $sendResp = $corrupt
+                    Write-Host ("[{0}] [BADCRC] FC{1:D2} 应答末字节已破坏（Fault={2}，剩余={3}）" -f $tsFault, [int]$frame[1], $Fault, $faultRemaining)
+                }
+                if ($null -ne $sendResp) {
+                    $serial.Write($sendResp, 0, $sendResp.Length)
+                    if (-not $Quiet) { Write-RequestLog -Frame $frame -Response $sendResp }
+                }
             }
         }
     }

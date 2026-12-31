@@ -235,8 +235,11 @@ export function startRtuSlave(opts = {}) {
     holding: Uint16Array.from(opts.holding ?? []),
     input: Uint16Array.from(opts.input ?? []),
     coils: Uint8Array.from(opts.coils ?? []),
+    // 故障注入：none / silent / badcrc / silent-first / badcrc-first
+    fault: opts.fault ?? 'none',
+    faultRemaining: opts.faultCount ?? 1,
   };
-  const stats = { requests: 0, byFunction: {}, exceptions: 0, ignored: 0, writes: [], frames: [] };
+  const stats = { requests: 0, byFunction: {}, exceptions: 0, ignored: 0, writes: [], frames: [], dropped: 0, badCrc: 0 };
   let rx = Buffer.alloc(0);
   let closed = false;
 
@@ -268,7 +271,24 @@ export function startRtuSlave(opts = {}) {
       const frame = Buffer.from(candidate);
       rx = rx.subarray(total);
       stats.frames.push({ fc: frame[1], len: frame.length });
-      const resp = handleRtuFrame(frame, state, stats);
+      let resp = handleRtuFrame(frame, state, stats);
+      if (resp) {
+        const mode = state.fault;
+        if (mode === 'silent') {
+          stats.dropped += 1;
+          resp = null;
+        } else if (mode === 'silent-first' && state.faultRemaining > 0) {
+          state.faultRemaining -= 1;
+          stats.dropped += 1;
+          resp = null;
+        } else if (mode === 'badcrc' || (mode === 'badcrc-first' && state.faultRemaining > 0)) {
+          if (mode === 'badcrc-first') state.faultRemaining -= 1;
+          const bad = Buffer.from(resp);
+          bad[bad.length - 1] ^= 0xff;
+          stats.badCrc += 1;
+          resp = bad;
+        }
+      }
       if (resp) writeFrame(resp);
     }
   });
@@ -278,10 +298,12 @@ export function startRtuSlave(opts = {}) {
 
   return Promise.resolve({
     path: devicePath,
+    state,
     holding: state.holding,
     input: state.input,
     coils: state.coils,
     stats,
+    setFault: (mode, count = 1) => { state.fault = mode; state.faultRemaining = count; },
     close: () =>
       new Promise((resolve) => {
         if (closed) {
