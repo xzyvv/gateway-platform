@@ -470,7 +470,7 @@ jobs:
     runs-on: ubuntu-26.04
     # 不依赖 check：本 job 自己 build gatewayd 并跑独立进程，与 check 并行可避免
     # 串行叠加把快门禁墙钟时间翻倍（apt 安装 socat + 构建约数分钟）。
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
 

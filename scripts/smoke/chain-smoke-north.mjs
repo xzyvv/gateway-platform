@@ -634,6 +634,8 @@ async function runNorthAndDownlinkPhase(binary) {
       const hit = msgs.find((m) => m.protocol === 'mqtt' && m.topic === dataTopic);
       return hit || null;
     }, 20_000, '网关重连 no-puback broker 并上送待确认报文');
+    // outbox 持久化经异步批量通道（flush_interval=100ms）：等其落盘后再强杀，避免「已 publish 但未 flush」竞态
+    await sleep(800);
     // 此时网关 QoS1 已发布但等不到 PUBACK（ack_timeout_secs=30），outbox 存在 pending 行；强杀模拟断电
     await hardKill(gwProc);
     const outboxFile = path.join(workDir, 'mqtt_outbox.db');
