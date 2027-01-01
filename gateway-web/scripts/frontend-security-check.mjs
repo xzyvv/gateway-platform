@@ -789,7 +789,7 @@ function testDebtFixes() {
     assert.ok(lb.includes('if(!state.logConn) setupLiveLogs()'), 'pullAll 仍无条件重建日志流');
     assert.ok(/addEventListener\('gw:unauthorized',\s*function\(\)\{\s*clearSensitiveState\(\)/.test(lb), 'gw:unauthorized 未复用完整敏感状态清理');
     const loginSrc = read('login.js');
-    assert.ok(/addEventListener\('gw:unauthorized'[\s\S]{0,500}location\.reload\(\)/.test(loginSrc), 'unauthorized 后未刷新页面清除残留 DOM');
+    assert.ok(/addEventListener\('gw:unauthorized'[\s\S]{0,1200}location\.reload\(\)/.test(loginSrc), 'unauthorized 后未刷新页面清除残留 DOM');
     assert.ok(lb.includes("if(state.overviewTimer){ clearTimeout(state.overviewTimer); state.overviewTimer = 0; }"), 'teardown/清理未清除 overviewTimer');
     assert.ok(lb.includes('eventsFailed') && lb.includes('currentFailed'), 'mergeAlarmSnap 未记录部分失败状态');
     assert.ok(lb.includes('const prev = snap') || /mergeAlarmSnap\(snap, eventsRes, currentRes\)[\s\S]{0,400}prev/.test(lb), 'mergeAlarmSnap 未保留旧快照');
@@ -4374,6 +4374,29 @@ check('采集/监控交互（方案A）：暂停/恢复采集 + 实时刷新视�
   assert.ok(rl.includes('采集已暂停') && rl.includes('实时刷新已暂停'), '状态栏未区分采集暂停与实时刷新暂停');
   assert.ok(lbm.includes('runtime.refresh === false') && lbm.includes('pendingRealtime') && lbm.includes('function flushRealtime()'), '实时刷新暂停未冻结实时推送或缺少恢复补应用');
   assert.ok(lbm.includes('if(frozen){') && lbm.includes('applyRuntimeButtons'), '界面冻结时未保留采集状态/按钮同步');
+});
+
+check('死循环防护：系统实时加载失败退避与新建 ID 冲突循环推进', () => {
+  const sys = read('system.js');
+  assert.ok(sys.includes('let sysLiveFailAt = 0;'), '系统实时加载缺少失败退避时间戳');
+  assert.ok(sys.includes('(Date.now() - sysLiveFailAt) > 5000'), '系统实时加载失败后仍会立即重试形成微任务死循环');
+  assert.ok(sys.includes('sysLiveFailAt = Date.now();') && sys.includes('sysLiveFailAt = 0;'), '系统实时加载未在失败时记录/成功时清除退避');
+  const wt = read('workbench-tree.js');
+  assert.ok(wt.includes('function wbNewDriverId()') && wt.includes('while(driverConfigs[id]) id = \'D\' + (base + (++n));'), '新建驱动 ID 冲突循环可能不前进');
+  const ctx = vm.createContext({ driverConfigs: { D123: {}, D124: {} }, Date: { now: () => 123 } });
+  const idFnStart = wt.indexOf('function wbNewDriverId()');
+  const idFnEnd = wt.indexOf('function createDriverFromModal', idFnStart);
+  const idFn = wt.slice(idFnStart, idFnEnd);
+  vm.runInContext(idFn + '\n;globalThis.wbNewDriverId = wbNewDriverId;', ctx);
+  assert.equal(ctx.wbNewDriverId(), 'D125', '新建驱动 ID 冲突时未递增到唯一 ID');
+  const tpl = read('tpl.js');
+  assert.ok(tpl.includes("while(used.has(id)) id = TPL_ID() + '-' + (n++);"), '模板 ID 冲突循环缺少递增后缀兜底');
+  const fw = read('forward.js');
+  assert.ok(fw.includes("while(used && used.has(next)) next = fwSafePresetId('') + '-' + (n++);"), '北向预设 ID 冲突循环缺少递增后缀兜底');
+  const lg = read('login.js');
+  assert.ok(lg.includes("const RELOAD_GUARD_KEY = 'gwAuthReloadAt';") && lg.includes('Date.now() - lastReload > 5000'), '未授权整页刷新缺少时间窗退避，可能无限刷新');
+  const lb = read('live-bridge.js');
+  assert.ok(/catch\(err\)\{[\s\S]{0,900}attemptedAt:\s*Date\.now\(\)/.test(lb), '概览加载异常未推进 attemptedAt，可能被重入成微任务死循环');
 });
 
 if (process.exitCode) {

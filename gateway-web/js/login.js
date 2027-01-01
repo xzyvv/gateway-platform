@@ -88,6 +88,7 @@
   form.addEventListener('submit', submit);
   if(outBtn) outBtn.addEventListener('click', logout);
   let booting = false;
+  const RELOAD_GUARD_KEY = 'gwAuthReloadAt';
   window.addEventListener('gw:unauthorized', () => {
     /* boot 的 whoami 探测本身会收到 401：此时只由 boot catch 显示登录层，不能 reload，
        否则未登录 / 刷新后无会话会陷入无限刷新循环。 */
@@ -97,7 +98,13 @@
       /* 会话失效时 live-bridge 已清内存模型/缓存/定时器；这里再整页刷新以清除残留 DOM，
          刷新后无会话会停在登录层，避免共享终端读懂上一位管理员的页面内容。 */
       try{ sessionStorage.setItem(LOGOUT_NOTICE_KEY, msg); }catch(e){}
-      try{ location.reload(); }catch(e){}
+      /* 若 whoami 成功但其他接口仍持续 401，刷新会再次进入本分支：用时间窗退避避免整页无限刷新 */
+      let lastReload = 0;
+      try{ lastReload = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) || 0) || 0; }catch(e){}
+      if(Date.now() - lastReload > 5000){
+        try{ sessionStorage.setItem(RELOAD_GUARD_KEY, String(Date.now())); }catch(e){}
+        try{ location.reload(); }catch(e){}
+      }
     }
   });
 

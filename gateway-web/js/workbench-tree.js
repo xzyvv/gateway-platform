@@ -540,6 +540,14 @@ async function openNewDrvModal(){
   await showUnifiedObjForm('drv');
   if(!$('#drvName').disabled) setTimeout(() => $('#drvName').focus(), 0);
 }
+/* 新驱动 ID：时间戳冲突时递增序号，保证循环必然前进（不能在循环里反复取同一个 Date.now()） */
+function wbNewDriverId(){
+  const base = Date.now();
+  let id = 'D' + base;
+  let n = 0;
+  while(driverConfigs[id]) id = 'D' + (base + (++n));
+  return id;
+}
 function createDriverFromModal(silent){
   const proto = $('#drvProto').value;
   const name = $('#drvName').value.trim() || proto;
@@ -547,8 +555,7 @@ function createDriverFromModal(silent){
     if(!silent) toast('已存在同名驱动「' + name + '」，请换一个名称');
     return {ok:false, msg:'已存在同名驱动「' + name + '」，请换一个名称'};
   }
-  let id = 'D' + Date.now();
-  while(driverConfigs[id]) id = 'D' + (Date.now() + Object.keys(driverConfigs).length);
+  const id = wbNewDriverId();
 
   driverConfigs[id] = {name, enabled: $('#drvEnabled').value || '启用', proto, acq: Object.assign({}, DRV_ACQ_DEFAULT)};
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();

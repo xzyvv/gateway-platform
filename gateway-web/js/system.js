@@ -335,6 +335,8 @@ function sysIsLive(){
 }
 let sysLiveBusy = false;
 let sysLiveLoadErr = '';
+/* 实时加载失败退避：失败后 cache.at 不会推进，若立即重绘会再次触发加载形成微任务死循环 */
+let sysLiveFailAt = 0;
 function sysFmtTs(ms){
   if(!ms || !isFinite(Number(ms))) return '—';
   const d = new Date(Number(ms));
@@ -1226,14 +1228,17 @@ function renderSystemLive(){
      未登录时不能发起加载：loadSystemLiveData 会立即返回未更新的缓存，
      随后 .then 重绘又会再次进入这里，形成微任务死循环把页面卡死。 */
   if(!sysLiveBusy && (!cache.at || (Date.now() - cache.at) > 5000)
+     && (Date.now() - sysLiveFailAt) > 5000
      && typeof GwApi !== 'undefined' && GwApi.isAuthenticated){
     sysLiveBusy = true;
     GwLiveBridge.loadSystemLiveData(true).then(() => {
       sysLiveBusy = false;
+      sysLiveFailAt = 0;
       sysLiveLoadErr = '';
       if(curPage === 'system') renderSystem();
     }).catch(err => {
       sysLiveBusy = false;
+      sysLiveFailAt = Date.now();
       sysLiveLoadErr = (err && err.message) || '未知错误';
       if(curPage === 'system') renderSystem();
     });
@@ -1242,6 +1247,7 @@ function renderSystemLive(){
 async function sysLiveRefresh(force){
   if(!sysIsLive() || !GwLiveBridge.loadSystemLiveData) return null;
   const cache = await GwLiveBridge.loadSystemLiveData(!!force);
+  sysLiveFailAt = 0;
   sysLiveLoadErr = '';
   if(curPage === 'system') renderSystem();
   return cache;

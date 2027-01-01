@@ -442,6 +442,20 @@
             failed: !okAny
           };
         }
+      }catch(err){
+        /* 任何意外异常也必须推进 attemptedAt，避免上层 .then(renderOverview) 重入加载形成微任务死循环 */
+        if(sessionValid(gen)){
+          const prev = state.overviewCache || {};
+          state.overviewCache = {
+            stats: prev.stats !== undefined ? prev.stats : null,
+            busLoad: prev.busLoad !== undefined ? prev.busLoad : null,
+            health: prev.health !== undefined ? prev.health : null,
+            trend: prev.trend !== undefined ? prev.trend : null,
+            at: prev.at || 0,
+            attemptedAt: Date.now(),
+            failed: true
+          };
+        }
       }finally{
         if(gen === state.sessionGen) state.overviewLoading = null;
       }

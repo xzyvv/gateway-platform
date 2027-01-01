@@ -241,7 +241,8 @@ function fwPresetUniqueName(base){
 }
 function fwPresetUniqueId(id, used){
   let next = fwSafePresetId(id);
-  while(used && used.has(next)) next = fwSafePresetId('');
+  let n = 1;
+  while(used && used.has(next)) next = fwSafePresetId('') + '-' + (n++);
   if(used) used.add(next);
   return next;
 }

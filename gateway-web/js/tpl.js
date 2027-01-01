@@ -1033,7 +1033,8 @@ function tplNormalizeConfigList(list){
     let id = String(t.id || '').trim();
     if(!/^[A-Za-z0-9_-]{1,80}$/.test(id) || used.has(id)){
       id = TPL_ID();
-      while(used.has(id)) id = TPL_ID();
+      let n = 1;
+      while(used.has(id)) id = TPL_ID() + '-' + (n++);
     }
     used.add(id);
     const name = tplUniqueName(String(t.name).trim(), out);
