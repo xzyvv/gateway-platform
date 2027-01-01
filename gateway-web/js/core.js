@@ -183,10 +183,11 @@ function restoreModalFocus(){
   const el = modalFocusFrom; modalFocusFrom = null;
   if(el && document.contains(el) && typeof el.focus === 'function') el.focus();
 }
-/* 页面路由：工作台 + 4 张独立功能页（概览 / 转发配置 / 工具箱 / 系统配置）
+/* 页面路由：工作台 + 7 张独立功能页
    —— 功能页各自独立设计，不复用工作台的拓扑树、点位表、消息日志、工具栏、右键菜单与弹窗 */
 const app = $('.app');
 const PAGE_INFO = {
+  workbench:{title:'南向配置', icon:'i-activity', desc:'驱动、通道、设备与测点配置工作台。'},
   overview: {title:'概览',     icon:'i-grid',      desc:'网关运行状态、通道在线率、采集点数与告警统计的总览页面。'},
   template: {title:'点位模板', icon:'i-file',      desc:'品牌型号寄存器映射模板的维护页面，供南向配置按模板批量铺点。'},
   forward:  {title:'北向配置', icon:'i-terminal',  desc:'数据上送目标的通道参数与上送规则配置页面。'},
@@ -201,67 +202,180 @@ let curPage = 'workbench';
 function isKnownPage(k){
   return typeof k === 'string' && Object.prototype.hasOwnProperty.call(PAGE_INFO, k);
 }
-async function switchPage(key){
-  const fromPage = curPage;
-  const work = key === 'workbench' || !isKnownPage(key);
+/* 路由注册表：渲染与离开钩子集中登记，switchPage 只做导航编排，新增页面不再堆 if 链 */
+const PAGE_RENDERERS = {
+  workbench: null,
+  overview: () => { if(typeof renderOverview === 'function') renderOverview(); },
+  template: () => { if(typeof renderTemplates === 'function') renderTemplates(); },
+  forward: () => { if(typeof renderForward === 'function') renderForward(); },
+  alarm: () => { if(typeof renderAlarm === 'function') renderAlarm(); },
+  history: () => { if(typeof renderHistory === 'function') renderHistory(); },
+  toolbox: () => { if(typeof renderToolbox === 'function') renderToolbox(); },
+  system: () => { if(typeof renderSystem === 'function') renderSystem(); }
+};
+const PAGE_LEAVE_HOOKS = {
   /* 离开工作台前：对象参数表单与点位抽屉有未保存修改先确认，取消则中止本次切页 */
-  if(!work && curPage === 'workbench' && typeof wbConfirmDiscardObj === 'function'
-     && !(await wbConfirmDiscardObj('切换页面'))) return false;
-  if(!work && curPage === 'workbench' && typeof confirmDiscardDrawer === 'function'
-     && !(await confirmDiscardDrawer('切换页面'))) return false;
+  workbench: async () => {
+    if(typeof wbConfirmDiscardObj === 'function' && !(await wbConfirmDiscardObj('切换页面'))) return false;
+    if(typeof confirmDiscardDrawer === 'function' && !(await confirmDiscardDrawer('切换页面'))) return false;
+    return true;
+  },
   /* 离开北向配置页前：目标表单 / 规则抽屉 / 规则草稿有未保存修改先确认 */
-  if(curPage === 'forward' && key !== 'forward'){
+  forward: async () => {
     if(typeof fwLeaveGuard === 'function' && !(await fwLeaveGuard())) return false;
     if(typeof fwLeaveCleanup === 'function') fwLeaveCleanup();
-  }
-  /* 离开北向页时清掉「从报警跳转而来」的临时上下文，避免下次回来看到过期来源 */
-  if(curPage === 'forward' && key !== 'forward' && typeof fwClearAlarmCtx === 'function') fwClearAlarmCtx(false);
+    /* 清掉「从报警跳转而来」的临时上下文，避免下次回来看到过期来源 */
+    if(typeof fwClearAlarmCtx === 'function') fwClearAlarmCtx(false);
+    return true;
+  },
   /* 离开报警配置页前：当前规则有未保存修改先确认 */
-  if(curPage === 'alarm' && key !== 'alarm' && typeof alarmLeaveGuard === 'function'
-     && !(await alarmLeaveGuard())) return false;
+  alarm: async () => {
+    if(typeof alarmLeaveGuard === 'function' && !(await alarmLeaveGuard())) return false;
+    return true;
+  },
   /* 离开系统配置页前把当前分组的输入收进草稿，否则未保存的编辑会丢 */
-  if(curPage === 'system' && key !== 'system' && typeof sysWriteForm === 'function') sysWriteForm();
+  system: () => {
+    if(typeof sysWriteForm === 'function') sysWriteForm();
+    return true;
+  },
   /* 离开点位模板页前：模板信息有未保存修改时先确认 */
-  if(curPage === 'template' && key !== 'template' && typeof tplLeaveGuard === 'function'
-     && !(await tplLeaveGuard())) return false;
-  if(fromPage === 'toolbox' && key !== 'toolbox' && typeof tbCapture === 'function') tbCapture();
-  if(fromPage === 'toolbox' && key !== 'toolbox' && typeof tbStopLivePolling === 'function') tbStopLivePolling();
-  curPage = work ? 'workbench' : key;
-  if(fromPage === 'history' && curPage !== 'history' && typeof hsLeaveHistoryUrl === 'function') hsLeaveHistoryUrl(curPage);
-  app.classList.toggle('page-other', !work);
-  app.setAttribute('data-fp', curPage);
-  $$('.menu-rail .rail-item').forEach(x => x.classList.toggle('on', x.dataset.page === curPage));
-  if(!work){
-    /* 离开工作台时收起浮层，避免弹窗遮罩 / 抽屉 / 右键菜单悬浮在功能页上 */
-    if(typeof closeChModal === 'function') closeChModal();
-    if(typeof closeDevModal === 'function') closeDevModal();
-    if(typeof closeDrvModal === 'function') closeDrvModal();
-    if(typeof closeCtxMenu === 'function') closeCtxMenu();
-    if(typeof closeDrawer === 'function') closeDrawer(true);
+  template: async () => {
+    if(typeof tplLeaveGuard === 'function' && !(await tplLeaveGuard())) return false;
+    return true;
+  },
+  toolbox: () => {
+    if(typeof tbCapture === 'function') tbCapture();
+    if(typeof tbStopLivePolling === 'function') tbStopLivePolling();
+    return true;
   }
-  /* 功能页首次进入时渲染对应内容：渲染异常不能变成未捕获异常把整页卡死，给出提示并保留切换能力 */
+};
+/* 历史页专属 URL 参数：离开历史页时统一由路由层清理，避免各模块各写一套 */
+const GW_HISTORY_ROUTE_PARAMS = ['drv', 'ch', 'dev', 'pt', 'range', 'from', 'to', 'hours', 'step', 'filter', 'sort'];
+function gwRoutePageFromUrl(){
   try{
-    if(curPage === 'overview')  renderOverview();
-    if(curPage === 'forward')   renderForward();
-    if(curPage === 'toolbox')   renderToolbox();
-    if(curPage === 'alarm')     renderAlarm();
-    if(curPage === 'history')   renderHistory();
-    if(curPage === 'system')    renderSystem();
-    if(curPage === 'template')  renderTemplates();
+    const qs = new URLSearchParams(location.search);
+    const p = qs.get('page') || '';
+    return isKnownPage(p) ? p : 'workbench';
+  }catch(e){ return 'workbench'; }
+}
+function gwRouteClearHistoryParams(qs){
+  if(!qs) return;
+  GW_HISTORY_ROUTE_PARAMS.forEach(k => qs.delete(k));
+}
+/* 统一 URL 同步：工作台不保留 page 参数，其余页面写入 page=key；保留 api 等其它参数。
+   正常导航 pushState 形成历史记录，启动 / 后退 / 同页重绘 replaceState 避免污染后退栈。 */
+function gwSyncRouteUrl(page, opts){
+  try{
+    const u = new URL(location.href);
+    const qs = u.searchParams;
+    if(isKnownPage(page) && page !== 'workbench') qs.set('page', page);
+    else qs.delete('page');
+    if(opts && opts.clearHistory) gwRouteClearHistoryParams(qs);
+    const next = u.pathname + u.search + u.hash;
+    if(location.href === u.href) return;
+    if(!window.history || typeof window.history.replaceState !== 'function') return;
+    const state = { gwPage: isKnownPage(page) ? page : 'workbench' };
+    if(opts && (opts.replace || opts.fromPop)) window.history.replaceState(state, '', next);
+    else if(typeof window.history.pushState === 'function') window.history.pushState(state, '', next);
+    else window.history.replaceState(state, '', next);
+  }catch(e){}
+}
+function gwRenderCurrentPage(){
+  try{
+    const render = PAGE_RENDERERS[curPage];
+    if(typeof render === 'function') render();
   }catch(err){
     try{ console.error('页面渲染失败：' + curPage, err); }catch(_e){}
     if(typeof toast === 'function') toast('页面渲染异常：' + ((err && err.message) || '未知错误'));
   }
-  return true;
 }
-$$('.menu-rail .rail-item').forEach(i => i.addEventListener('click', () => {
-  /* 点当前页不应重绘表单：重绘会清掉未保存的输入 */
-  if(i.dataset.page === curPage) return;
-  Promise.resolve(switchPage(i.dataset.page)).catch(err => {
-    try{ console.error('切换页面失败', err); }catch(_e){}
-    if(typeof toast === 'function') toast('切换页面失败：' + ((err && err.message) || '未知错误'));
+/* 导航互斥锁：离开确认是异步的，快速连点侧栏时只允许一次切页，避免旧确认/旧渲染覆盖新页面 */
+let gwNavBusy = false;
+let gwNavSeq = 0;
+async function switchPage(key, opts){
+  const options = opts || {};
+  if(gwNavBusy) return false;
+  gwNavBusy = true;
+  const seq = ++gwNavSeq;
+  try{
+    const fromPage = curPage;
+    const work = key === 'workbench' || !isKnownPage(key);
+    const nextPage = work ? 'workbench' : key;
+    if(nextPage !== fromPage){
+      const leave = Object.prototype.hasOwnProperty.call(PAGE_LEAVE_HOOKS, fromPage) ? PAGE_LEAVE_HOOKS[fromPage] : null;
+      if(typeof leave === 'function'){
+        const ok = await leave(nextPage);
+        if(!ok || seq !== gwNavSeq) return false;
+      }
+    }
+    curPage = nextPage;
+    const leavingHistory = fromPage === 'history' && nextPage !== 'history';
+    const replaceUrl = !!options.replace || !!options.fromPop || nextPage === fromPage;
+    gwSyncRouteUrl(nextPage, { replace: replaceUrl, clearHistory: leavingHistory });
+    if(leavingHistory && typeof hsLeaveHistoryRoute === 'function') hsLeaveHistoryRoute();
+    app.classList.toggle('page-other', !work);
+    app.setAttribute('data-fp', curPage);
+    $$('.menu-rail .rail-item').forEach(x => {
+      const on = x.dataset.page === curPage;
+      x.classList.toggle('on', on);
+      x.setAttribute('aria-current', on ? 'page' : 'false');
+    });
+    if(!work){
+      /* 离开工作台时收起浮层，避免弹窗遮罩 / 抽屉 / 右键菜单悬浮在功能页上 */
+      if(typeof closeChModal === 'function') closeChModal();
+      if(typeof closeDevModal === 'function') closeDevModal();
+      if(typeof closeDrvModal === 'function') closeDrvModal();
+      if(typeof closeCtxMenu === 'function') closeCtxMenu();
+      if(typeof closeDrawer === 'function') closeDrawer(true);
+    }
+    /* 功能页首次进入时渲染对应内容：渲染异常不能变成未捕获异常把整页卡死，给出提示并保留切换能力 */
+    gwRenderCurrentPage();
+    return true;
+  } finally {
+    if(seq === gwNavSeq) gwNavBusy = false;
+  }
+}
+/* 侧栏：由 PAGE_INFO 统一补齐可访问性与提示；事件委托绑定一次，支持 Enter / Space */
+const gwRail = $('.menu-rail');
+if(gwRail){
+  $$('.menu-rail .rail-item').forEach(item => {
+    const key = item.dataset.page;
+    const info = isKnownPage(key) ? PAGE_INFO[key] : null;
+    if(!info){ item.hidden = true; return; }
+    item.setAttribute('role', 'button');
+    item.setAttribute('tabindex', '0');
+    item.title = info.title + (info.desc ? '：' + info.desc : '');
+    item.setAttribute('aria-label', info.title);
   });
-}));
+  gwRail.addEventListener('click', e => {
+    const i = e.target.closest('.rail-item');
+    if(!i || !gwRail.contains(i)) return;
+    if(!isKnownPage(i.dataset.page) || i.dataset.page === curPage) return;
+    Promise.resolve(switchPage(i.dataset.page)).catch(err => {
+      try{ console.error('切换页面失败', err); }catch(_e){}
+      if(typeof toast === 'function') toast('切换页面失败：' + ((err && err.message) || '未知错误'));
+    });
+  });
+  gwRail.addEventListener('keydown', e => {
+    if(e.key !== 'Enter' && e.key !== ' ') return;
+    const i = e.target.closest('.rail-item');
+    if(!i) return;
+    e.preventDefault();
+    i.click();
+  });
+}
+/* 浏览器前进 / 后退：按地址栏 page 参数恢复页面；离开确认取消时把地址栏还原到当前页 */
+window.addEventListener('popstate', () => {
+  if(gwNavBusy) return;
+  const page = gwRoutePageFromUrl();
+  if(page === curPage) return;
+  Promise.resolve(switchPage(page, { fromPop:true })).then(ok => {
+    if(ok === false) gwSyncRouteUrl(curPage, { replace:true, clearHistory: curPage !== 'history' });
+  }).catch(err => {
+    try{ console.error('浏览器后退切换页面失败', err); }catch(_e){}
+    gwSyncRouteUrl(curPage, { replace:true, clearHistory: curPage !== 'history' });
+  });
+});
 /* 未保存修改原因清单：统一供自定义离开/刷新确认使用。
    注意：浏览器不允许在真正的页面卸载阶段展示自定义 DOM，所以不再注册原生
    beforeunload 确认框；改为在页面内切换、退出登录和刷新快捷键（F5 / Ctrl+R）

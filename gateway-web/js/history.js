@@ -114,7 +114,7 @@ function hsSyncUrl(){
   try{
     const u = new URL(location.href);
     const qs = u.searchParams;
-    qs.set('page', 'history');
+    /* page=history 由核心路由层统一维护；本函数只负责历史页专属查询参数 */
     const setOrDel = (k, v) => { if(v) qs.set(k, v); else qs.delete(k); };
     setOrDel('drv', hsQuery.drv);
     setOrDel('ch', hsQuery.ch);
@@ -138,17 +138,10 @@ function hsSyncUrl(){
     if(location.href !== next) window.history.replaceState(null, '', next);
   }catch(e){}
 }
-/* 离开历史页时清掉历史专属参数：page 指到新页面，避免刷新又回到历史页 */
-function hsLeaveHistoryUrl(nextPage){
-  try{
-    const u = new URL(location.href);
-    const qs = u.searchParams;
-    ['drv', 'ch', 'dev', 'pt', 'range', 'from', 'to', 'hours', 'step', 'filter', 'sort'].forEach(k => qs.delete(k));
-    if(nextPage && nextPage !== 'workbench' && typeof isKnownPage === 'function' && isKnownPage(nextPage)) qs.set('page', nextPage);
-    else qs.delete('page');
-    const next = u.href;
-    if(location.href !== next) window.history.replaceState(null, '', next);
-  }catch(e){}
+/* 离开历史页时重置「已应用地址栏状态」标记：下次进入（含浏览器后退回来）重新按 URL 恢复筛选条件。
+   历史专属参数的清理与 page 参数同步已统一收口到核心路由层 gwSyncRouteUrl */
+function hsLeaveHistoryRoute(){
+  hsUrlStateApplied = false;
 }
 /* 跨页带入测点：点表 / 报警规则统一走这里；离开前有未保存确认，取消则还原历史页状态 */
 async function hsOpenHistoryFor(dev, pt, opts){

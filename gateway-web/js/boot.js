@@ -1,4 +1,15 @@
 
+/* 启动路由页必须在 cfgLoad/cfgReRender 之前读取：cfgReRender 会调用 switchPage 并同步地址栏，
+   若之后再读 ?page= 可能被同页同步覆盖掉（例如 ?page=overview 被清掉） */
+let previewPage = '';
+try{
+  const __bootSearch = new URLSearchParams(location.search);
+  previewPage = __bootSearch.get('page') || '';
+}catch(e){}
+const __gwBootPage = (typeof gwRoutePageFromUrl === 'function')
+  ? gwRoutePageFromUrl()
+  : (previewPage && typeof isKnownPage === 'function' && isKnownPage(previewPage) ? previewPage : 'workbench');
+
 /* 本地快照恢复：先把上次的配置装回模型，再重建界面。
    必须放在所有模块初次渲染之后（本文件最后加载），否则界面还是演示数据。
    live 模式不恢复本地业务快照，改由 live-bridge.js 从网关后端拉取真实配置。 */
@@ -21,7 +32,6 @@ if(typeof applySysEffects === 'function') applySysEffects();
    老浏览器缺少 URLSearchParams 时不能让启动脚本直接抛错，退化为无入口参数 */
 let __gwSearch = null;
 try{ __gwSearch = new URLSearchParams(location.search); }catch(e){}
-const previewPage = __gwSearch ? (__gwSearch.get('page') || '') : '';
 /* 逃生口：?reset=1 清掉本地快照、回到演示数据（配置改坏时不用手动清浏览器存储） */
 const __gwReset = __gwSearch ? (__gwSearch.get('reset') === '1') : false;
 if(__gwReset && typeof cfgClear === 'function'){
@@ -33,7 +43,7 @@ if(__gwReset && typeof cfgClear === 'function'){
     location.replace(u.pathname + u.search + u.hash);
   }catch(e){ location.replace(location.pathname); }
 }
-if(!__gwReset && previewPage && typeof isKnownPage === 'function' && isKnownPage(previewPage)) switchPage(previewPage);
+if(!__gwReset && __gwBootPage && typeof switchPage === 'function') switchPage(__gwBootPage, { replace:true });
 /* API / repository / realtime 适配层初始化：默认 mock，不发起网络请求；在 <html data-api-mode> 留下当前模式 */
 if(typeof GwRepo !== 'undefined' && typeof GwRepo.bootstrap === 'function') GwRepo.bootstrap();
 

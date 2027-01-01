@@ -895,7 +895,7 @@ function testDebtFixes() {
     assert.ok(!/function tbBindLive\(id\)\{\s*if\(tbLive\.autoTimer\)/.test(bind), 'tbBindLive 开头仍无条件清理轮询');
     assert.ok(tb.includes('if(tbCur !== b.dataset.tool) tbStopLivePolling();'), '切换工具时未停止旧轮询');
     assert.ok(bind.includes('tbResumeLivePolling()'), '进入探测工具未恢复轮询');
-    assert.ok(read('core.js').includes("if(fromPage === 'toolbox' && key !== 'toolbox' && typeof tbStopLivePolling === 'function') tbStopLivePolling();"), '离开工具箱页未停止轮询');
+    assert.ok(read('core.js').includes("if(typeof tbStopLivePolling === 'function') tbStopLivePolling();"), '离开工具箱页未停止轮询');
   });
 
   check('finding-14：报警表单数值/hold 校验与后端一致且不校验 offline 隐藏字段', () => {
@@ -1625,7 +1625,7 @@ async function testDebtFixesRound5() {
   check('round5-5/6：工具箱异步输出补捕获、WS 重连保留失败徽标', () => {
     const tb = read('toolbox.js');
     assert.ok(extractFn(tb, 'tbLvReq').includes("if(typeof tbCapture === 'function') tbCapture();"), 'tbLvReq 完成时未补快照');
-    assert.ok(read('core.js').includes("if(fromPage === 'toolbox' && key !== 'toolbox' && typeof tbCapture === 'function') tbCapture();"), '离开工具箱页未捕获当前结果');
+    assert.ok(read('core.js').includes("if(typeof tbCapture === 'function') tbCapture();"), '离开工具箱页未捕获当前结果');
     const lb = read('live-bridge.js');
     assert.ok(lb.includes("if(s === 'open'){ syncLiveBadge(); }") && !lb.includes("if(state.pushFailed) setBadge('实时 · 已连接'"), 'WS 重连仍覆盖推送失败徽标');
   });
@@ -4434,7 +4434,7 @@ check('启动/崩溃防护：损坏快照、非法导入与渲染异常不拖垮
   assert.ok(lbmap.includes("if(!p || typeof p !== 'object' || Array.isArray(p)) p = {};"), 'mapPoint 未兜底非法点位对象');
   assert.ok(core.includes('function isKnownPage(k)') && core.includes('!isKnownPage(key)'), '页面路由未校验 PAGE_INFO 自有键，?page=constructor 等会切到空白页');
   assert.ok(boot.includes('isKnownPage(previewPage)'), '启动预览入口未校验页面 key');
-  assert.ok(hs.includes('isKnownPage(nextPage)'), '历史页 URL 同步未校验页面 key');
+  assert.ok(hs.includes('function hsLeaveHistoryRoute()') && hs.includes('hsUrlStateApplied = false;'), '离开历史页未重置 URL 状态标记，后退回来无法恢复筛选');
   const ch = read('chart.js');
   assert.ok(boot.includes('try{ __gwSearch = new URLSearchParams(location.search); }catch(e){}') && ch.includes('const qs = new URLSearchParams(location.search);'), '启动/预览参数解析缺少 URLSearchParams 兜底');
   assert.ok(ch.includes('Object.prototype.hasOwnProperty.call(channelConfigs, previewCh)'), '?modal=constructor 等原型键可能误触发弹窗');
@@ -4447,6 +4447,22 @@ check('启动/崩溃防护：损坏快照、非法导入与渲染异常不拖垮
   assert.ok(ad.includes('if(!r || !alarmDeviceMeta(r.dev)) return false;') && ad.includes('return alarmDevicePoints(r.dev).some(p => p && p.name === r.pt);'), 'alarmRuleAlive 未安全读取设备/测点，dev=constructor 等会拖垮概览/报警页');
   assert.ok(read('forward.js').includes('Object.prototype.hasOwnProperty.call(devicePoints, devId) && Array.isArray(devicePoints[devId])'), 'pointIndexFor 未按自有键读取设备测点，dev=constructor 等可能崩溃');
   assert.ok(cio.includes('Object.prototype.hasOwnProperty.call(nDevs, a.dev)') && cio.includes('alarmDeviceMeta(r.dev)'), '配置导入未按自有键校验报警设备');
+});
+
+check('路由 P1/P2：URL 同步、popstate、页面注册表与导航互斥', () => {
+  const core = read('core.js');
+  const boot = read('boot.js');
+  const hs = read('history.js');
+  assert.ok(core.includes('function gwSyncRouteUrl(page, opts)') && core.includes("qs.set('page', page)") && core.includes("qs.delete('page')"), '页面切换未统一同步 URL 的 page 参数');
+  assert.ok(core.includes('const GW_HISTORY_ROUTE_PARAMS') && core.includes('gwRouteClearHistoryParams(qs)') && core.includes('clearHistory: leavingHistory'), '离开历史页未统一清理历史专属 URL 参数');
+  assert.ok(core.includes('function gwRoutePageFromUrl()') && core.includes("window.addEventListener('popstate'"), '缺少 popstate 处理，浏览器前进/后退无法切换页面');
+  assert.ok(core.includes('replace:true, clearHistory: curPage !== \'history\''), 'popstate 被离开确认取消时未还原地址栏');
+  assert.ok(core.includes('const PAGE_RENDERERS') && core.includes('const PAGE_LEAVE_HOOKS') && core.includes('function gwRenderCurrentPage()'), '缺少页面渲染/离开钩子注册表，switchPage 仍在堆 if 链');
+  assert.ok(core.includes('let gwNavBusy = false;') && core.includes('let gwNavSeq = 0;') && core.includes('if(gwNavBusy) return false;'), '缺少导航互斥锁/序号，异步离开确认期间快速连点会竞态');
+  assert.ok(core.includes("item.setAttribute('role', 'button')") && core.includes("item.setAttribute('aria-label', info.title)") && core.includes("gwRail.addEventListener('keydown'"), '侧栏未由 PAGE_INFO 统一补齐可访问性或未支持键盘');
+  assert.ok(boot.includes('const __gwBootPage =') && boot.includes('switchPage(__gwBootPage, { replace:true })'), '启动入口未在快照恢复前读取路由页或未用 replace 同步 URL');
+  assert.ok(hs.includes('function hsLeaveHistoryRoute()') && !hs.includes('function hsLeaveHistoryUrl('), '历史页仍保留旧 URL 清理函数，路由口径未收口');
+  assert.ok(hs.includes('page=history 由核心路由层统一维护') && !hs.includes("qs.set('page', 'history')"), '历史页仍在重复写 page 参数');
 });
 
 if (process.exitCode) {
