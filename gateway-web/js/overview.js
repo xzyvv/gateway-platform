@@ -1,5 +1,6 @@
 /* 折线图：纯 SVG，无外部依赖；支持左右双 Y 轴（量级差异大的序列分别归一化） */
 function fpLineChart(series, w, h, pad, opts){
+  if(!Array.isArray(series) || !series.length) return '';
   const L = pad.l, R = pad.r, T = pad.t, B = pad.b;
   const iw = w - L - R, ih = h - T - B;
   const Ls = series.filter(s => s.axis !== 'right');

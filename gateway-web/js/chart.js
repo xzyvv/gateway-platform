@@ -1,13 +1,19 @@
-/* 预览入口：?radix=dec 以十进制显示寄存器地址 */
-const previewRadix = new URLSearchParams(location.search).get('radix');
+/* 预览入口：?radix=dec 以十进制显示寄存器地址；?modal=... 打开通道/驱动弹窗。
+   老浏览器缺少 URLSearchParams 时退化为无预览参数，避免整页启动脚本抛错 */
+let previewRadix = '', previewCh = '';
+try{
+  const qs = new URLSearchParams(location.search);
+  previewRadix = qs.get('radix') || '';
+  previewCh = qs.get('modal') || '';
+}catch(e){}
 if(previewRadix === 'dec'){ addrRadix = 'dec'; $('#addrRadix').value = 'dec'; applyAddrRadix(); }
-/* 预览入口：?modal=com1|com2|eth0 打开通道弹窗；?modal=drv 或 drv:<协议名> 打开驱动弹窗 */
-const previewCh = new URLSearchParams(location.search).get('modal');
 if(previewCh === 'drv' || (previewCh && previewCh.startsWith('drv:'))){
   const key = previewCh === 'drv' ? null : previewCh.slice(4);
   const row = key ? $$('#tree .tree-row.drv').find(d => d.dataset.drv === key) : $('#tree .tree-row.drv');
   if(row) openDrvModal(row);
-}else if(previewCh && channelConfigs[previewCh]) openChModal($(`#tree .tree-row.ch[data-ch="${previewCh}"]`));
+}else if(previewCh && Object.prototype.hasOwnProperty.call(channelConfigs, previewCh)){
+  openChModal($(`#tree .tree-row.ch[data-ch="${previewCh}"]`));
+}
 /* ============================================================
    ===== 功能页渲染：概览 / 转发配置 / 工具箱 / 系统配置 =====
    四个功能页共用「.fp-*」排版语言，但业务结构、交互与数据各自独立；

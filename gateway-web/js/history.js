@@ -144,7 +144,7 @@ function hsLeaveHistoryUrl(nextPage){
     const u = new URL(location.href);
     const qs = u.searchParams;
     ['drv', 'ch', 'dev', 'pt', 'range', 'from', 'to', 'hours', 'step', 'filter', 'sort'].forEach(k => qs.delete(k));
-    if(nextPage && nextPage !== 'workbench' && PAGE_INFO[nextPage]) qs.set('page', nextPage);
+    if(nextPage && nextPage !== 'workbench' && typeof isKnownPage === 'function' && isKnownPage(nextPage)) qs.set('page', nextPage);
     else qs.delete('page');
     const next = u.href;
     if(location.href !== next) window.history.replaceState(null, '', next);
@@ -826,7 +826,7 @@ function hsRedrawChart(){
     : [{data: vals, color:'#2563EB'}];
   /* 图例同步：多测点叠加时逐条列出配色与测点名 */
   const valLeg = $('#hsValLegend'), serLeg = $('#hsSeriesLegend');
-  if(valLeg) valLeg.innerHTML = '<i class="gw-legend-blue"></i>' + (multi ? '主测点 ' + escHtml(hsQuery.series[0].name) : '采样值');
+  if(valLeg) valLeg.innerHTML = '<i class="gw-legend-blue"></i>' + (multi ? '主测点 ' + escHtml((hsQuery.series[0] && hsQuery.series[0].name) || '') : '采样值');
   if(serLeg){
     serLeg.innerHTML = multi
       ? hsQuery.series.slice(1).map((s, i) => `<span><i data-bg="${escHtml(s.color || HS_SERIES_COLORS[(i + 1) % HS_SERIES_COLORS.length])}"></i>${escHtml(s.name)}</span>`).join('')

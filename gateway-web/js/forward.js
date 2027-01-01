@@ -390,7 +390,8 @@ function frAlarmHit(r, level, devId, pt){
 const pointIndexCache = new Map();
 window.invalidatePointIndex = function(){ pointIndexCache.clear(); };
 function pointIndexFor(devId){
-  const list = devicePoints[devId] || [];
+  const list = Object.prototype.hasOwnProperty.call(devicePoints, devId) && Array.isArray(devicePoints[devId])
+    ? devicePoints[devId] : [];
   const hit = pointIndexCache.get(devId);
   if(hit && hit.list === list) return hit.map;
   const map = new Map();

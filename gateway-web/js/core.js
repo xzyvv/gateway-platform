@@ -197,9 +197,13 @@ const PAGE_INFO = {
 };
 /* 当前功能页 key：'workbench' 表示工作台，其余为 PAGE_INFO 中的键 */
 let curPage = 'workbench';
+/* 只认 PAGE_INFO 自有键：防止 ?page=constructor / toString 之类原型链属性被当成合法页面导致整页空白 */
+function isKnownPage(k){
+  return typeof k === 'string' && Object.prototype.hasOwnProperty.call(PAGE_INFO, k);
+}
 async function switchPage(key){
   const fromPage = curPage;
-  const work = key === 'workbench' || !PAGE_INFO[key];
+  const work = key === 'workbench' || !isKnownPage(key);
   /* 离开工作台前：对象参数表单与点位抽屉有未保存修改先确认，取消则中止本次切页 */
   if(!work && curPage === 'workbench' && typeof wbConfirmDiscardObj === 'function'
      && !(await wbConfirmDiscardObj('切换页面'))) return false;
@@ -235,20 +239,28 @@ async function switchPage(key){
     if(typeof closeCtxMenu === 'function') closeCtxMenu();
     if(typeof closeDrawer === 'function') closeDrawer(true);
   }
-  /* 功能页首次进入时渲染对应内容 */
-  if(curPage === 'overview')  renderOverview();
-  if(curPage === 'forward')   renderForward();
-  if(curPage === 'toolbox')   renderToolbox();
-  if(curPage === 'alarm')     renderAlarm();
-  if(curPage === 'history')   renderHistory();
-  if(curPage === 'system')    renderSystem();
-  if(curPage === 'template')  renderTemplates();
+  /* 功能页首次进入时渲染对应内容：渲染异常不能变成未捕获异常把整页卡死，给出提示并保留切换能力 */
+  try{
+    if(curPage === 'overview')  renderOverview();
+    if(curPage === 'forward')   renderForward();
+    if(curPage === 'toolbox')   renderToolbox();
+    if(curPage === 'alarm')     renderAlarm();
+    if(curPage === 'history')   renderHistory();
+    if(curPage === 'system')    renderSystem();
+    if(curPage === 'template')  renderTemplates();
+  }catch(err){
+    try{ console.error('页面渲染失败：' + curPage, err); }catch(_e){}
+    if(typeof toast === 'function') toast('页面渲染异常：' + ((err && err.message) || '未知错误'));
+  }
   return true;
 }
 $$('.menu-rail .rail-item').forEach(i => i.addEventListener('click', () => {
   /* 点当前页不应重绘表单：重绘会清掉未保存的输入 */
   if(i.dataset.page === curPage) return;
-  switchPage(i.dataset.page);
+  Promise.resolve(switchPage(i.dataset.page)).catch(err => {
+    try{ console.error('切换页面失败', err); }catch(_e){}
+    if(typeof toast === 'function') toast('切换页面失败：' + ((err && err.message) || '未知错误'));
+  });
 }));
 /* 未保存修改原因清单：统一供自定义离开/刷新确认使用。
    注意：浏览器不允许在真正的页面卸载阶段展示自定义 DOM，所以不再注册原生

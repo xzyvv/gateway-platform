@@ -3,20 +3,37 @@
    必须放在所有模块初次渲染之后（本文件最后加载），否则界面还是演示数据。
    live 模式不恢复本地业务快照，改由 live-bridge.js 从网关后端拉取真实配置。 */
 const __gwLive = (typeof GwApi !== 'undefined' && GwApi.mode === 'live');
-if(!__gwLive && typeof cfgLoad === 'function' && cfgLoad()) cfgReRender();
+if(!__gwLive && typeof cfgLoad === 'function'){
+  try{
+    if(cfgLoad()) cfgReRender();
+  }catch(err){
+    /* 本地快照异常不能让启动中断：清掉坏快照，继续走默认演示数据 */
+    try{ if(typeof cfgClear === 'function') cfgClear(); }catch(_e){}
+    try{ console.error('恢复本地配置失败，已回退默认配置：', err); }catch(_e){}
+  }
+}
 /* 首屏默认选中上次 / 第一台设备：打开工作台就能看到测点表，不落在空态 */
 if(typeof initPointHome === 'function') initPointHome();
 /* 系统配置里的「日志级别」是日志面板的显示下限：快照恢复后按新级别重排一次 */
 if(typeof applySysEffects === 'function') applySysEffects();
 
-/* 预览入口：?page=overview|forward|toolbox|system 可直接进入对应功能页 */
-const previewPage = new URLSearchParams(location.search).get('page');
+/* 预览入口：?page=overview|forward|toolbox|system 可直接进入对应功能页
+   老浏览器缺少 URLSearchParams 时不能让启动脚本直接抛错，退化为无入口参数 */
+let __gwSearch = null;
+try{ __gwSearch = new URLSearchParams(location.search); }catch(e){}
+const previewPage = __gwSearch ? (__gwSearch.get('page') || '') : '';
 /* 逃生口：?reset=1 清掉本地快照、回到演示数据（配置改坏时不用手动清浏览器存储） */
-if(new URLSearchParams(location.search).get('reset') === '1' && typeof cfgClear === 'function'){
+const __gwReset = __gwSearch ? (__gwSearch.get('reset') === '1') : false;
+if(__gwReset && typeof cfgClear === 'function'){
   cfgClear();
-  location.replace(location.pathname);
+  /* 只去掉 reset 参数，保留 ?api=mock&page=... 等入口参数，避免重置后意外跳到实时登录页 */
+  try{
+    const u = new URL(location.href);
+    u.searchParams.delete('reset');
+    location.replace(u.pathname + u.search + u.hash);
+  }catch(e){ location.replace(location.pathname); }
 }
-if(previewPage && PAGE_INFO[previewPage]) switchPage(previewPage);
+if(!__gwReset && previewPage && typeof isKnownPage === 'function' && isKnownPage(previewPage)) switchPage(previewPage);
 /* API / repository / realtime 适配层初始化：默认 mock，不发起网络请求；在 <html data-api-mode> 留下当前模式 */
 if(typeof GwRepo !== 'undefined' && typeof GwRepo.bootstrap === 'function') GwRepo.bootstrap();
 

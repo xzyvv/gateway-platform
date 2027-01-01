@@ -1146,7 +1146,8 @@ async function testDebtFixesRound3() {
     const pull = extractFn(lb, 'pullAll');
     assert.ok(pull.includes('const gen = state.sessionGen;'), 'pullAll 未捕获会话代际');
     assert.ok(pull.includes('if(!sessionValid(gen)) return;'), 'pullAll await 后未校验会话代际');
-    assert.ok(pull.includes('const firstLoadFailed = !state.ready;') && pull.includes('if(firstLoadFailed && window.GwLiveBoot'), '后续刷新失败仍弹全屏启动遮罩');
+    assert.ok(pull.includes('const firstLoadFailed = !state.ready || !state.bootRevealed;') && pull.includes('if(firstLoadFailed && window.GwLiveBoot'), '后续刷新失败仍弹全屏启动遮罩或首屏初始化异常漏回退');
+    assert.ok(pull.includes('if(!state.bootRevealed)') && pull.includes('state.bootRevealed = true;') && lb.includes('state.bootRevealed = false;'), '启动遮罩揭开状态未维护');
     const r0 = lb.indexOf('async function refreshStatus(){');
     const refresh = lb.slice(r0, lb.indexOf('/* ---------- 写链路', r0));
     assert.ok(refresh.includes('const gen = state.sessionGen;') && refresh.includes('if(!sessionValid(gen)) return;'), 'refreshStatus 未校验会话代际');
@@ -4397,6 +4398,52 @@ check('死循环防护：系统实时加载失败退避与新建 ID 冲突循环
   assert.ok(lg.includes("const RELOAD_GUARD_KEY = 'gwAuthReloadAt';") && lg.includes('Date.now() - lastReload > 5000'), '未授权整页刷新缺少时间窗退避，可能无限刷新');
   const lb = read('live-bridge.js');
   assert.ok(/catch\(err\)\{[\s\S]{0,900}attemptedAt:\s*Date\.now\(\)/.test(lb), '概览加载异常未推进 attemptedAt，可能被重入成微任务死循环');
+});
+
+check('启动/崩溃防护：损坏快照、非法导入与渲染异常不拖垮整页', () => {
+  const cio = read('config-io.js');
+  assert.ok(cio.includes("const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);"), '快照恢复缺少对象类型判定');
+  assert.ok(cio.includes('!isObj(o.drivers) || !isObj(o.channels)'), '快照恢复未校验 drivers/channels 结构');
+  assert.ok(cio.includes('copyObjMap(deviceMeta, o.devices)') && cio.includes('copyPointMap(devicePoints, o.points)'), '快照恢复未过滤非法设备/测点条目');
+  assert.ok(cio.includes('o.alarms.filter(r => isObj(r) && r.id)'), '快照恢复未过滤非法报警规则');
+  assert.ok(cio.includes("o.fwTargets.filter(t => isObj(t) && (t.name || t.proto))"), '快照恢复未过滤非法北向目标，或误删无 id 的合法目标');
+  assert.ok(cio.includes('o.templates.filter(t => isObj(t) && t.id)'), '快照恢复未过滤非法模板');
+  assert.ok(cio.includes("if(!cfg || typeof cfg !== 'object' || Array.isArray(cfg)){"), '配置导入未拒绝非对象 JSON');
+  assert.ok(cio.includes('try{ r = applyConfig(cfg); }'), '配置导入未兜底 applyConfig 异常');
+  assert.ok(cio.includes("if(!p || typeof p !== 'object' || Array.isArray(p)) p = {};"), 'normPoint 未兜底非法点位对象');
+  assert.ok(cio.includes('Array.isArray(d.channels) ? d.channels : []') && cio.includes('Array.isArray(c.devices) ? c.devices : []'), '配置导入未校验 channels/devices 数组');
+  const boot = read('boot.js');
+  assert.ok(/try\{\s*if\(cfgLoad\(\)\) cfgReRender\(\);/.test(boot), '启动未捕获本地快照恢复异常');
+  assert.ok(boot.includes("u.searchParams.delete('reset')"), 'reset 逃生口丢失 api/page 等入口参数');
+  const login = read('login.js');
+  assert.ok(login.includes("if(document.readyState !== 'loading') boot();"), 'login 启动未覆盖 interactive 状态，可能卡在启动遮罩');
+  const core = read('core.js');
+  assert.ok(core.includes("console.error('页面渲染失败：' + curPage, err)") && core.includes("Promise.resolve(switchPage(i.dataset.page)).catch"), '页面渲染/切换异常未兜底');
+  const ap = read('alarm-page.js');
+  assert.ok(ap.includes("const pt = dev ? ((alarmDevicePoints(dev)[0] || {}).name || '') : '';"), '报警页默认测点取值仍可能空引用');
+  assert.ok(ap.includes('alarmDevicePoints(dev).some(p => p && p.name === pt)'), '报警页保存校验未安全读取测点，dev=constructor 等可能崩溃');
+  const ov = read('overview.js');
+  assert.ok(ov.includes("if(!Array.isArray(series) || !series.length) return '';"), '折线图空序列未兜底');
+  const hs = read('history.js');
+  assert.ok(hs.includes("escHtml((hsQuery.series[0] && hsQuery.series[0].name) || '')"), '历史图例主测点名取值仍可能空引用');
+  const lbm = read('live-bridge-model.js');
+  assert.ok(lbm.includes('t && typeof t === \'object\'') && lbm.includes('t.points.filter(pt => pt && typeof pt === \'object\')'), '实时模板映射未过滤非法模板/模板点位');
+  assert.ok(lbm.includes('filter(p => p && typeof p === \'object\').map(p => {'), '实时测点映射未过滤非法点位对象');
+  assert.ok(lbm.includes('if(!bus || typeof bus !== \'object\') return;') && lbm.includes('if(!p || typeof p !== \'object\') return;'), '实时总线/点位周期计算未过滤非法条目');
+  const lbmap = read('live-bridge-map.js');
+  assert.ok(lbmap.includes("if(!p || typeof p !== 'object' || Array.isArray(p)) p = {};"), 'mapPoint 未兜底非法点位对象');
+  assert.ok(core.includes('function isKnownPage(k)') && core.includes('!isKnownPage(key)'), '页面路由未校验 PAGE_INFO 自有键，?page=constructor 等会切到空白页');
+  assert.ok(boot.includes('isKnownPage(previewPage)'), '启动预览入口未校验页面 key');
+  assert.ok(hs.includes('isKnownPage(nextPage)'), '历史页 URL 同步未校验页面 key');
+  const ch = read('chart.js');
+  assert.ok(boot.includes('try{ __gwSearch = new URLSearchParams(location.search); }catch(e){}') && ch.includes('const qs = new URLSearchParams(location.search);'), '启动/预览参数解析缺少 URLSearchParams 兜底');
+  assert.ok(ch.includes('Object.prototype.hasOwnProperty.call(channelConfigs, previewCh)'), '?modal=constructor 等原型键可能误触发弹窗');
+  assert.ok(ap.includes('Object.prototype.hasOwnProperty.call(devicePoints, devId) && Array.isArray(devicePoints[devId])'), '报警页测点下拉未按自有键取设备测点，dev=constructor 等可能崩溃');
+  const ad = read('alarm-data.js');
+  assert.ok(ad.includes('function alarmDeviceMeta(dev)') && ad.includes('function alarmDevicePoints(dev)'), '缺少报警设备/测点自有键安全读取助手');
+  assert.ok(ad.includes('if(!r || !alarmDeviceMeta(r.dev)) return false;') && ad.includes('return alarmDevicePoints(r.dev).some(p => p && p.name === r.pt);'), 'alarmRuleAlive 未安全读取设备/测点，dev=constructor 等会拖垮概览/报警页');
+  assert.ok(read('forward.js').includes('Object.prototype.hasOwnProperty.call(devicePoints, devId) && Array.isArray(devicePoints[devId])'), 'pointIndexFor 未按自有键读取设备测点，dev=constructor 等可能崩溃');
+  assert.ok(cio.includes('Object.prototype.hasOwnProperty.call(nDevs, a.dev)') && cio.includes('alarmDeviceMeta(r.dev)'), '配置导入未按自有键校验报警设备');
 });
 
 if (process.exitCode) {

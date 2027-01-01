@@ -67,6 +67,7 @@
   function minIntervalSeconds(points, busKey){
     let min = 0;
     (points || []).forEach(p => {
+      if(!p || typeof p !== 'object') return;
       if(asText(p.bus) !== busKey) return;
       const sec = Number(p.interval);
       if(isFinite(sec) && sec > 0 && (!min || sec < min)) min = sec;
@@ -77,6 +78,7 @@
   function buildChannels(buses, allPoints){
     const seenDrvLabels = new Set();
     (buses || []).forEach((bus, idx) => {
+      if(!bus || typeof bus !== 'object') return;
       const key = asText(bus.port_name || ('bus-' + (idx + 1)));
       const label = protocolLabel(bus);
       const isTcp = !!bus.tcp_addr;
@@ -143,7 +145,8 @@
           if(!driverConfigs[label].proto) driverConfigs[label].proto = label;
         }
       }else if(driverConfigs[label]){
-        const acq = driverConfigs[label].acq;
+        const acq = driverConfigs[label].acq
+          || (driverConfigs[label].acq = { cycle:'0', timeout:'3000', retry:'3', gap:'1000' });
         if(!Number(acq.cycle) || cyc < Number(acq.cycle)) acq.cycle = String(cyc);
       }
     });
@@ -156,7 +159,7 @@
        避免界面误显示为“点位覆盖”，也避免保存其它字段时把继承值固化成显式覆盖。 */
     const metaPt = Number(meta.pt) > 0 ? Number(meta.pt) : 1;
     const metaCt = Number(meta.ct) > 0 ? Number(meta.ct) : 1;
-    devicePoints[key] = (pts || []).map(p => {
+    devicePoints[key] = (Array.isArray(pts) ? pts : []).filter(p => p && typeof p === 'object').map(p => {
       const pid = p && p.id ? asText(p.id) : '';
       const pt = mapPoint(p, rowByPoint.get(p && p.id), meta.proto);
       /* 模板展开点位（不在 config.points 中）：live 模式下只读，编辑必须去「点位模板」页。
@@ -264,7 +267,8 @@
   function applyTemplates(tpls){
     /* 历史内置空模板已移除；若存量自定义目录仍有同名模板，模板页不再展示，避免误以为仍是系统内置 */
     const rawList = Array.isArray(tpls) ? tpls : [];
-    const list = rawList.filter(t => !(t && typeof isLegacyEmptyTemplateName === 'function' && isLegacyEmptyTemplateName(t.name)));
+    const list = rawList.filter(t => t && typeof t === 'object'
+      && !(typeof isLegacyEmptyTemplateName === 'function' && isLegacyEmptyTemplateName(t.name)));
     state.remoteTemplates = list;
     state.templateRawById = new Map();
     state.templateNames = list.map(t => asText(t && t.name)).filter(Boolean);
@@ -289,7 +293,7 @@
         defaultInterval: String(Number(t.default_interval) >= 1 ? Number(t.default_interval) : 5),
         defaultByteOrder: canonByteOrder(t.default_byte_order),
         note: asText(t.description || ''),
-        points: (Array.isArray(t.points) ? t.points : []).map(pt => {
+        points: (Array.isArray(t.points) ? t.points.filter(pt => pt && typeof pt === 'object') : []).map(pt => {
           const type = tplNative ? asText(pt.data_type) : mapType(pt.data_type);
           const hasAddr = pt.default_address !== null && pt.default_address !== undefined && isFinite(Number(pt.default_address));
           const descRaw = asText(pt.description || '');

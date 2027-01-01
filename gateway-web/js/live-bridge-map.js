@@ -170,6 +170,7 @@
 
   /* 后端 PointConfig → 前端测点对象（字段对齐 js/model.js 的 P(...) 结构） */
   function mapPoint(p, row, proto){
+    if(!p || typeof p !== 'object' || Array.isArray(p)) p = {};
     /* 协议不支持写入时，点位权限强制回落只读（不让不可写协议的点位显示可写）；
        后端 write_only=true 恢复「只写」权限，避免保存刷新后退化成「读写」 */
     const writable = p.writable === true && protocolSupportsWrite(proto);

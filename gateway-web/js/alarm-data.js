@@ -1,4 +1,15 @@
 /* ---------- 系统配置：硬件资源分组 ---------- */
+/* 设备/测点按自有键安全读取：配置导入或异常规则里的 dev 可能是 constructor / toString 等原型键，
+   直接 devicePoints[dev] 会拿到继承函数并在 .some / .forEach 上抛错，拖垮整页渲染 */
+function alarmDeviceMeta(dev){
+  return Object.prototype.hasOwnProperty.call(deviceMeta, dev)
+    && deviceMeta[dev] && typeof deviceMeta[dev] === 'object' && !Array.isArray(deviceMeta[dev])
+    ? deviceMeta[dev] : null;
+}
+function alarmDevicePoints(dev){
+  return Object.prototype.hasOwnProperty.call(devicePoints, dev) && Array.isArray(devicePoints[dev])
+    ? devicePoints[dev] : [];
+}
 /* 原型无后端，这里是模拟读数；内存/存储占用率一律由「总量 + 已用量」推导，保证各项数字互相对得上 */
 const hwStampNow = () => {
   const d = new Date(), p2 = n => String(n).padStart(2, "0");
@@ -119,7 +130,8 @@ const ALARM_BATCH_PRESETS = {
 let alarmRules = ALARM_PRESET.map(r => ({...r}));
 /* 规则描述：供列表与详情页显示，全部取自模型，不写死文案 */
 function alarmRuleText(r){
-  const devName = deviceMeta[r.dev] ? deviceMeta[r.dev].name : ((r.dev || '—') + '（已删除）');
+  const dev = Object.prototype.hasOwnProperty.call(deviceMeta, r.dev) ? deviceMeta[r.dev] : null;
+  const devName = dev ? dev.name : ((r.dev || '—') + '（已删除）');
   /* 设备离线是设备级规则，不绑定测点 */
   if(r.cond === 'offline') return `${devName} · 设备离线`;
   const pt = pointIndexFor(r.dev).get(r.pt);
@@ -157,9 +169,9 @@ function renameAlarmRulesPoint(devId, oldName, newName){
 }
 /* 规则当前是否仍然有效：设备在、且测点仍属于该设备 */
 function alarmRuleAlive(r){
-  if(!deviceMeta[r.dev]) return false;
+  if(!r || !alarmDeviceMeta(r.dev)) return false;
   if(r.cond === 'offline') return true;
-  return (devicePoints[r.dev] || []).some(p => p.name === r.pt);
+  return alarmDevicePoints(r.dev).some(p => p && p.name === r.pt);
 }
 
 /* 联动提示：删除操作顺带移除了多少条报警规则 */
@@ -170,8 +182,9 @@ function alarmDropNote(n){
 /* 设备测点表被整体替换（CSV 导入）后，剔除指向已不存在测点的规则 */
 function dropAlarmRulesOfMissingPoints(devId){
   const before = alarmRules.length;
-  alarmRules = alarmRules.filter(r => !(r.dev === devId && r.cond !== 'offline'
-    && !(devicePoints[devId] || []).some(p => p.name === r.pt)));
+  const pts = alarmDevicePoints(devId);
+  alarmRules = alarmRules.filter(r => !(r && r.dev === devId && r.cond !== 'offline'
+    && !pts.some(p => p && p.name === r.pt)));
   return before - alarmRules.length;
 }
 /* ---------- 报警判据：概览与历史页共用的唯一口径 ----------

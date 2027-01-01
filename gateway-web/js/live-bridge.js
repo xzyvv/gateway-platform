@@ -476,7 +476,6 @@
       try{
         do{
           state.pullQueued = false;
-          const firstLoad = !state.ready;
           const [cfg, tpls, status, paused, vps, protos] = await Promise.all([
             GwApi.getConfig(),
             GwApi.getTemplates().catch(() => []),
@@ -510,8 +509,10 @@
           if(!state.logConn) setupLiveLogs();
           loadAlarmLive(true).catch(() => null);
           loadOverviewLive(true).catch(() => null);
-          if(firstLoad){
-            /* 真实模型与页面重建完成后再揭开首屏，避免先闪出 mock 演示数据 */
+          if(!state.bootRevealed){
+            /* 真实模型与页面重建完成后再揭开首屏，避免先闪出 mock 演示数据；
+               以 bootRevealed 为准，首屏初始化失败后重试成功也能正常揭开遮罩 */
+            state.bootRevealed = true;
             if(window.GwLiveBoot && window.GwLiveBoot.finish) window.GwLiveBoot.finish();
             if(typeof toast === 'function') toast('已连接到网关，配置已加载');
           }
@@ -521,8 +522,10 @@
         if(err && err.isAuthError) return;   /* 登录层会弹回登录遮罩 */
         setBadge('实时 · 离线', 'off');
         const msg = (err && err.message) || '未知错误';
-        /* 仅首次加载失败才显示全屏启动遮罩；已进入工作台后的刷新失败保留当前界面 */
-        const firstLoadFailed = !state.ready;
+        /* 启动遮罩未揭开前（包括 state.ready 已置位但后续界面初始化抛错）都必须显示失败提示，
+           否则全屏遮罩会永久停在「正在连接」，用户无法进入也无法重试；
+           已揭开并进入工作台后的刷新失败保留当前界面，不弹全屏遮罩 */
+        const firstLoadFailed = !state.ready || !state.bootRevealed;
         if(firstLoadFailed && window.GwLiveBoot && window.GwLiveBoot.fail) window.GwLiveBoot.fail('加载网关数据失败：' + msg);
         if(typeof toast === 'function') toast((firstLoadFailed ? '加载网关数据失败：' : '刷新网关数据失败：') + msg);
       }finally{
@@ -545,6 +548,7 @@
     if(state.pushTimer){ clearTimeout(state.pushTimer); state.pushTimer = 0; }
     if(state.overviewTimer){ clearTimeout(state.overviewTimer); state.overviewTimer = 0; }
     state.ready = false;
+    state.bootRevealed = false;
     state.pausedBuses = new Set();
     state.runtimeBusy = false;
     if(typeof runtime !== 'undefined') runtime.busy = false;

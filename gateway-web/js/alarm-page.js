@@ -56,14 +56,15 @@ function alarmTriggerList(){
   const bucket = Math.floor(Date.now() / (ALARM_EVAL.step * 60000));
   const sig = bucket + '|' + alarmRules.map(r =>
     [r.id, r.dev, r.pt, r.cond, r.hi, r.lo, r.hold, r.action, r.en,
-      deviceMeta[r.dev] && deviceMeta[r.dev].offline ? '1' : '0'].join(',')).join(';');
+      (alarmDeviceMeta(r.dev) && alarmDeviceMeta(r.dev).offline) ? '1' : '0'].join(',')).join(';');
   if(alarmTrigCache.sig === sig) return alarmTrigCache.list;
   const out = [];
   alarmRules.forEach(r => {
     if(r.en === '0') return;
     if(!alarmRuleAlive(r)) return;
     if(r.cond === 'offline'){
-      if(deviceMeta[r.dev] && deviceMeta[r.dev].offline === true)
+      const devMeta = alarmDeviceMeta(r.dev);
+      if(devMeta && devMeta.offline === true)
         out.push({r:r, hits:1, value:'离线', unit:''});
       return;
     }
@@ -281,16 +282,17 @@ window.resetAlarmPersistState = function(){
   alDraft = null;
 };
 function alarmDevOptions(sel, includeEmpty){
-  const opts = Object.keys(deviceMeta).filter(k => includeEmpty || (devicePoints[k] || []).length).map(k =>
-    `<option value="${escHtml(k)}"${k === sel ? ' selected' : ''}>${escHtml(deviceMeta[k].name)}</option>`).join('');
+  const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const opts = Object.keys(deviceMeta).filter(k => includeEmpty || (hasOwn(devicePoints, k) && Array.isArray(devicePoints[k]) && devicePoints[k].length)).map(k =>
+    `<option value="${escHtml(k)}"${k === sel ? ' selected' : ''}>${escHtml((deviceMeta[k] && deviceMeta[k].name) || k)}</option>`).join('');
   /* 规则指向的设备已被删除：补一个失效项并选中它，
      否则下拉会静默落到别的设备上，保存后规则就被悄悄改指了 */
-  if(sel && !deviceMeta[sel]) return `<option value="${escHtml(sel)}" selected>${escHtml(sel)}（已删除）</option>` + opts;
+  if(sel && !hasOwn(deviceMeta, sel)) return `<option value="${escHtml(sel)}" selected>${escHtml(sel)}（已删除）</option>` + opts;
   return opts;
 }
 /* 测点下拉：随设备联动，显示名取自 devicePoints */
 function alarmPointOptions(devId, sel){
-  const list = devicePoints[devId] || [];
+  const list = Object.prototype.hasOwnProperty.call(devicePoints, devId) && Array.isArray(devicePoints[devId]) ? devicePoints[devId] : [];
   const placeholder = '<option value="">请选择测点</option>';
   const opts = list.map(p =>
     `<option value="${escHtml(p.name)}"${p.name === sel ? ' selected' : ''}>${escHtml(p.name)}</option>`).join('');
@@ -385,7 +387,7 @@ function alSyncDirty(){
    （与历史页筛选下拉同一处理） */
 let alDevSig = '', alPtSig = '';
 function alFillDevSelect(sel, includeEmpty){
-  const keys = Object.keys(deviceMeta).filter(k => includeEmpty || (devicePoints[k] || []).length);
+  const keys = Object.keys(deviceMeta).filter(k => includeEmpty || alarmDevicePoints(k).length);
   const sig = (includeEmpty ? 'all' : 'pt') + '|' + keys.join(',') + '|' + (deviceMeta[sel] ? '' : 'x:' + sel);
   if(sig !== alDevSig){
     $('#alDev').innerHTML = alarmDevOptions(sel, includeEmpty);
@@ -394,7 +396,7 @@ function alFillDevSelect(sel, includeEmpty){
   $('#alDev').value = sel || '';
 }
 function alFillPointSelect(dev, sel){
-  const names = (devicePoints[dev] || []).map(p => p.name);
+  const names = alarmDevicePoints(dev).map(p => p && p.name);
   const sig = dev + '|' + names.join('|') + '|' + (names.indexOf(sel) < 0 ? 'x:' + sel : '');
   if(sig !== alPtSig){
     $('#alPoint').innerHTML = alarmPointOptions(dev, sel);
@@ -700,8 +702,8 @@ function renderAlarm(){
   $('#alCopy').disabled = alCur === AL_DRAFT;
   const alHistBtn = $('#alHistory');
   if(alHistBtn){
-    const targetOk = !!(on && on.dev && on.pt && deviceMeta[on.dev]
-      && (devicePoints[on.dev] || []).some(p => p.name === on.pt));
+    const targetOk = !!(on && on.dev && on.pt && alarmDeviceMeta(on.dev)
+      && alarmDevicePoints(on.dev).some(p => p && p.name === on.pt));
     const canHist = targetOk && alCur !== AL_DRAFT;
     alHistBtn.disabled = !canHist;
     alHistBtn.title = canHist
@@ -878,13 +880,13 @@ function readAlarmForm(){
   if(!name) return {err:'规则名称不能为空', field:'alName'};
   const dev = $('#alDev').value;
   if(!dev) return {err:'请选择监控设备', field:'alDev'};
-  if(!deviceMeta[dev]) return {err:'监控设备已不存在，请重新选择设备', field:'alDev'};
+  if(!alarmDeviceMeta(dev)) return {err:'监控设备已不存在，请重新选择设备', field:'alDev'};
   const cond = $('#alCond').value;
   if(!ALARM_CONDS[cond]) return {err:'请选择条件类型', field:'alCond'};
   const pt = cond === 'offline' ? '' : $('#alPoint').value;
   if(cond !== 'offline'){
     if(!pt) return {err:'请选择监控测点', field:'alPoint'};
-    if(!(devicePoints[dev] || []).some(p => p.name === pt))
+    if(!alarmDevicePoints(dev).some(p => p && p.name === pt))
       return {err:`监控测点「${pt}」已不存在或不属于该设备，请重新选择测点`, field:'alPoint'};
   }
   const hi = $('#alHi').value.trim();
@@ -1025,8 +1027,8 @@ async function addAlarmRule(){
   /* 批量面板与单条草稿互斥：点新建规则先退出批量，避免右侧仍是批量面板 */
   if(alBatchOpen) closeAlarmBatch();
   if(alarmDirty() && !(await gwConfirm('当前编辑内容尚未保存，新建规则后将丢失。确定继续？', {title:'未保存的修改', okText:'继续新建'}))) return;
-  const dev = Object.keys(deviceMeta).find(k => (devicePoints[k] || []).length) || '';
-  const pt = dev ? ((devicePoints[dev][0] || {}).name || '') : '';
+  const dev = Object.keys(deviceMeta).find(k => alarmDevicePoints(k).length) || '';
+  const pt = dev ? ((alarmDevicePoints(dev)[0] || {}).name || '') : '';
   alDraft = {id:AL_DRAFT, name:'新建报警规则', ...ALARM_DEFAULT, dev:dev, pt:pt};
   alCur = AL_DRAFT;
   clearAlarmError();
@@ -1074,8 +1076,8 @@ async function resetAlarmRules(){
   if(alBatchOpen) closeAlarmBatch();
   const prevRules = JSON.parse(JSON.stringify(alarmRules));
   /* 预置规则只在对应设备 / 测点仍存在时才回填，避免恢复出孤儿规则 */
-  alarmRules = ALARM_PRESET.filter(r => deviceMeta[r.dev]
-    && (r.cond === 'offline' || (devicePoints[r.dev] || []).some(p => p.name === r.pt))).map(r => ({...r}));
+  alarmRules = ALARM_PRESET.filter(r => alarmDeviceMeta(r.dev)
+    && (r.cond === 'offline' || alarmDevicePoints(r.dev).some(p => p && p.name === r.pt))).map(r => ({...r}));
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   alDraft = null;
   alCur = alarmRules.length ? alarmRules[0].id : null;
@@ -1096,8 +1098,8 @@ function alarmBatchPoints(){
   const devs = alBatchDevs.length ? alBatchDevs : Object.keys(deviceMeta);
   const out = [];
   devs.forEach(dev => {
-    if(!deviceMeta[dev]) return;
-    (devicePoints[dev] || []).forEach(p => {
+    if(!alarmDeviceMeta(dev)) return;
+    alarmDevicePoints(dev).forEach(p => {
       if(p.perm === 'w') return;          /* 只写测点采不到值，建了也永远不会触发 */
       const hit = !kws.length || kws.some(k => String(p.name || '').toLowerCase().indexOf(k.toLowerCase()) >= 0);
       if(hit) out.push({dev: dev, pt: p.name});

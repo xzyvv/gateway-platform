@@ -186,6 +186,7 @@ function exportConfig(){
 }
 /* 导入：把 JSON 里的点位还原成完整点位对象（补齐派生字段 wr / reg，缺失字段取默认值） */
 function normPoint(p, proto){
+  if(!p || typeof p !== 'object' || Array.isArray(p)) p = {};
   /* P2：协议不支持写入时，导入/归一化点位权限强制回落只读 */
   const perm = (typeof protoSupportsWrite === 'function' && !protoSupportsWrite(proto)) ? 'r' : (p.perm || 'r');
   const native = (typeof isNativeProto === 'function') && isNativeProto(proto);
@@ -263,7 +264,7 @@ function applyConfig(cfg){
     const dp = canonProto(d.proto);
     if(!PROTO_ADAPTER[dp]) return {ok:false, msg:'未知协议「' + (d.proto || '') + '」，无法导入'};
     nDrivers[d.id] = {name: d.name || d.id, enabled: d.enabled || '启用', proto: dp, acq: normDrvAcq(d.acq)};
-    for(const c of (d.channels || [])){
+    for(const c of (Array.isArray(d.channels) ? d.channels : [])){
       if(!c || !c.id) return {ok:false, msg:'配置里有通道缺少 id，无法导入'};
       const cp = canonProto(c.proto || dp);
       nChs[c.id] = {
@@ -274,7 +275,7 @@ function applyConfig(cfg){
         asduLen: c.asduLen == null ? '' : String(c.asduLen),
         variant: c.variant == null ? '' : String(c.variant)
       };
-      for(const v of (c.devices || [])){
+      for(const v of (Array.isArray(c.devices) ? c.devices : [])){
         if(!v || !v.id) return {ok:false, msg:'配置里有设备缺少 id，无法导入'};
         if(!v.name || !String(v.name).trim()) return {ok:false, msg:'配置里有设备缺少名称，无法导入'};
         /* 测点表列结构必须是三个已知 code 之一；文件里写了未知值就回落到按通道协议推导 */
@@ -293,7 +294,7 @@ function applyConfig(cfg){
           addr: v.addr || '1', enabled: v.enabled || '启用', offline: v.offline === true
         };
         const pointProto = nDevs[v.id].proto;
-        nPts[v.id] = (v.points || []).map(p => normPoint(p, pointProto));
+        nPts[v.id] = (Array.isArray(v.points) ? v.points : []).map(p => normPoint(p, pointProto));
         /* 查重：同一设备的同寄存器类型地址不能重复（导入即整体替换，不与导入前的数据比较） */
         const dup = findDupInList(nPts[v.id], pointProto === 'modbus');
         if(dup) return {ok:false, msg:'设备「' + (v.name || v.id) + '」' + dup};
@@ -354,7 +355,7 @@ function applyConfig(cfg){
       const action = typeof normAlarmAction === 'function' ? normAlarmAction(a.action) : a.action;
       if(!ALARM_ACTIONS[action]){ alarmDropped++; return; }
       const isOffline = a.cond === 'offline';
-      if(!nDevs[a.dev]){ alarmDropped++; return; }
+      if(!Object.prototype.hasOwnProperty.call(nDevs, a.dev) || !nDevs[a.dev]){ alarmDropped++; return; }
       /* 设备离线是设备级规则：只要求设备存在，不要求测点 */
       if(!isOffline && !(nPts[a.dev] || []).some(p => p.name === a.pt)){ alarmDropped++; return; }
       const holdCheck = normAlarmHold(a.cond, (a.hold === undefined || a.hold === null) ? '3' : a.hold);
@@ -382,8 +383,8 @@ function applyConfig(cfg){
   /* 统一剔除孤儿规则：无论规则来自文件还是保留自当前，都不能指向已不存在的设备 / 测点 */
   {
     const before = alarmRules.length;
-    alarmRules = alarmRules.filter(r => deviceMeta[r.dev] && (r.cond === 'offline'
-      || (devicePoints[r.dev] || []).some(p => p.name === r.pt)));
+    alarmRules = alarmRules.filter(r => r && alarmDeviceMeta(r.dev) && (r.cond === 'offline'
+      || alarmDevicePoints(r.dev).some(p => p && p.name === r.pt)));
     alarmDropped += before - alarmRules.length;
   }
   /* 整份导入后转发配置：文件带 forward 段就整体替换（与报警规则同一语义），
@@ -646,24 +647,42 @@ function cfgLoad(){
   if(!raw) return false;
   let o = null;
   try{ o = JSON.parse(raw); }catch(e){ return false; }
-  if(!o || o.v !== 1 || !o.points || !o.devices) return false;
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  /* 快照可能来自旧版本、手工修改或异常写入：结构不合法时直接忽略，避免启动阶段抛错导致整页起不来 */
+  if(!isObj(o) || o.v !== 1 || !isObj(o.points) || !isObj(o.devices)
+     || !isObj(o.drivers) || !isObj(o.channels)) return false;
   const swap = (target, src) => {
-    if(!src || typeof src !== 'object') return;
+    if(!isObj(src)) return;
     Object.keys(target).forEach(k => delete target[k]);
     Object.assign(target, src);
   };
-  swap(driverConfigs, o.drivers);
-  swap(channelConfigs, o.channels);
-  swap(deviceMeta, o.devices);
-  swap(devicePoints, o.points);
+  const copyObjMap = (target, src) => {
+    if(!isObj(src)) return;
+    Object.keys(target).forEach(k => delete target[k]);
+    Object.keys(src).forEach(k => { if(isObj(src[k])) target[k] = src[k]; });
+  };
+  const copyPointMap = (target, src) => {
+    if(!isObj(src)) return;
+    Object.keys(target).forEach(k => delete target[k]);
+    Object.keys(src).forEach(k => {
+      if(!Array.isArray(src[k])) return;
+      target[k] = src[k].filter(isObj);
+    });
+  };
+  copyObjMap(driverConfigs, o.drivers);
+  copyObjMap(channelConfigs, o.channels);
+  copyObjMap(deviceMeta, o.devices);
+  copyPointMap(devicePoints, o.points);
+  /* 设备存在但测点表缺失/损坏时补空数组，避免后续 (devicePoints[d] || []).xxx 之类调用拿到非数组 */
+  Object.keys(deviceMeta).forEach(k => { if(!Array.isArray(devicePoints[k])) devicePoints[k] = []; });
   if(Array.isArray(o.alarms)){
     /* 快照里可能是旧版本的动作枚举，恢复时统一归一，避免下拉框对不上值 */
-    alarmRules = o.alarms.map(r => Object.assign({}, r, {
+    alarmRules = o.alarms.filter(r => isObj(r) && r.id).map(r => Object.assign({}, r, {
       action: typeof normAlarmAction === 'function' ? normAlarmAction(r.action) : r.action
     }));
   }
   /* 系统配置：恢复已保存值，未保存的草稿一律丢弃（快照里只有「已保存」的配置） */
-  if(o.sys && typeof sysState !== 'undefined'){
+  if(isObj(o.sys) && typeof sysState !== 'undefined'){
     swap(sysState, o.sys);
     sysDraft = null;
     sysSavedAt = o.sysSavedAt ? new Date(o.sysSavedAt) : null;
@@ -673,18 +692,36 @@ function cfgLoad(){
   /* fwTargets 是 const 数组，只能就地替换内容，不能整体重新赋值 */
   if(typeof fwTargets !== 'undefined' && Array.isArray(o.fwTargets)){
     fwTargets.length = 0;
-    o.fwTargets.forEach(t => fwTargets.push(t));
+    /* 注意：演示/本地模型里的北向目标没有 id 字段（只按数组下标引用），不能强制要求 t.id，否则刷新后目标会全部丢失 */
+    o.fwTargets.filter(t => isObj(t) && (t.name || t.proto)).forEach(t => {
+      const target = Object.assign({}, t);
+      target.opts = isObj(target.opts) ? target.opts : {};
+      target.send = isObj(target.send) ? target.send : {};
+      target.rules = Array.isArray(target.rules) ? target.rules.filter(isObj) : [];
+      fwTargets.push(target);
+    });
   }
   /* 点位模板：就地替换，保持页面模块头顶层变量指向同一数组 */
   if(typeof pointTemplates !== 'undefined' && Array.isArray(o.templates)){
     pointTemplates.length = 0;
-    o.templates.forEach(t => pointTemplates.push(t));
+    o.templates.filter(t => isObj(t) && t.id).forEach(t => {
+      const tpl = Object.assign({}, t);
+      tpl.id = String(tpl.id);
+      tpl.name = String(tpl.name || '未命名模板');
+      tpl.vendor = String(tpl.vendor || '');
+      tpl.model = String(tpl.model || '');
+      tpl.proto = String(tpl.proto || 'modbus');
+      tpl.meterType = String(tpl.meterType || '其它');
+      tpl.note = String(tpl.note || '');
+      tpl.points = Array.isArray(tpl.points) ? tpl.points.filter(isObj) : [];
+      pointTemplates.push(tpl);
+    });
     if(o.tplSavedAt) tplSavedAt = new Date(o.tplSavedAt);
   }
   /* 场景预设：内置预设保留代码里的版本，快照里的自定义预设归一化后追加，避免带入过期字段 */
   if(typeof fwPresets !== 'undefined'){
-    const customs = Array.isArray(o.fwPresets) ? o.fwPresets.map(p =>
-      typeof normFwPreset === 'function' ? normFwPreset(Object.assign({}, p, {builtin:false})) : p) : [];
+    const customs = Array.isArray(o.fwPresets) ? o.fwPresets.filter(isObj).map(p =>
+      typeof normFwPreset === 'function' ? normFwPreset(Object.assign({}, p, {builtin:false})) : p).filter(Boolean) : [];
     fwRestoreLoadedPresets(customs);
   }
   return true;
@@ -744,6 +781,10 @@ async function importConfigText(text, skipDiscardGuard){
   let cfg = null;
   try{ cfg = JSON.parse(text); }
   catch(err){ toast('配置文件不是合法的 JSON，无法导入'); return {ok:false}; }
+  if(!cfg || typeof cfg !== 'object' || Array.isArray(cfg)){
+    toast('文件不是本网关的配置文件');
+    return {ok:false};
+  }
   /* 确认文案必须如实说明报警规则会怎样处理 —— 规则也在导入范围内，
      只字不提会让用户以为规则不受影响（导入确认只写了驱动 / 通道 / 设备 / 点位） */
   const hasAlarms = Array.isArray(cfg.alarms);
@@ -763,7 +804,12 @@ async function importConfigText(text, skipDiscardGuard){
     toast('已取消导入'); return {ok:false, msg:'已取消'};
   }
   if(!(await cfgConfirmDiscardForImport('导入配置'))){ toast('已取消导入'); return {ok:false, msg:'已取消'}; }
-  const r = applyConfig(cfg);
+  let r;
+  try{ r = applyConfig(cfg); }
+  catch(err){
+    toast('导入配置失败：' + ((err && err.message) || '未知错误'));
+    return {ok:false, msg:(err && err.message) || '导入失败'};
+  }
   if(!r.ok){ toast(r.msg); return r; }
   const c = r.counts;
   const al = r.alarms || {mode:'imported', total:alarmRules.length, dropped:0};

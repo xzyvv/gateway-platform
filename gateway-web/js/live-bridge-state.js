@@ -4,6 +4,7 @@
   if(typeof GwApi === 'undefined') return;
   window.__GwLiveState = {
     ready: false,
+    bootRevealed: false,        /* 首屏启动遮罩是否已揭开；未揭开前任何初始化异常都必须回落到失败提示，不能永久卡遮罩 */
     pulling: null,
     pullQueued: false,
     ws: null,
