@@ -668,10 +668,10 @@ mod s05_tests {
             "self-signed cert should have >3600 days, got {}",
             days
         );
-        // 10 年有效期：上限 3660 (10 * 366 含闰年)，2025-10 之后生成会上限接近 3730
+        // not_after 固定为 (当前年 + 10) 的 12-31：跨 11 个自然年，按 11 * 366 留足闰年余量
         assert!(
-            days <= 3730,
-            "self-signed cert should have <=3730 days, got {}",
+            days <= 366 * 11,
+            "self-signed cert should have <=4026 days, got {}",
             days
         );
     }
