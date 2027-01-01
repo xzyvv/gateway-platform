@@ -4447,6 +4447,7 @@ check('启动/崩溃防护：损坏快照、非法导入与渲染异常不拖垮
   assert.ok(ad.includes('if(!r || !alarmDeviceMeta(r.dev)) return false;') && ad.includes('return alarmDevicePoints(r.dev).some(p => p && p.name === r.pt);'), 'alarmRuleAlive 未安全读取设备/测点，dev=constructor 等会拖垮概览/报警页');
   assert.ok(read('forward.js').includes('Object.prototype.hasOwnProperty.call(devicePoints, devId) && Array.isArray(devicePoints[devId])'), 'pointIndexFor 未按自有键读取设备测点，dev=constructor 等可能崩溃');
   assert.ok(cio.includes('Object.prototype.hasOwnProperty.call(nDevs, a.dev)') && cio.includes('alarmDeviceMeta(r.dev)'), '配置导入未按自有键校验报警设备');
+  assert.ok(cio.includes('const sysBase =') && cio.includes('sysBase[g] = Object.assign({}, isObj(sysBase[g]) ? sysBase[g] : {}, o.sys[g])'), '系统配置快照残缺时未与默认配置合并，系统页字段会丢失默认值');
 });
 
 check('路由 P1/P2：URL 同步、popstate、页面注册表与导航互斥', () => {
@@ -4457,10 +4458,12 @@ check('路由 P1/P2：URL 同步、popstate、页面注册表与导航互斥', (
   assert.ok(core.includes('const GW_HISTORY_ROUTE_PARAMS') && core.includes('gwRouteClearHistoryParams(qs)') && core.includes('clearHistory: leavingHistory'), '离开历史页未统一清理历史专属 URL 参数');
   assert.ok(core.includes('function gwRoutePageFromUrl()') && core.includes("window.addEventListener('popstate'"), '缺少 popstate 处理，浏览器前进/后退无法切换页面');
   assert.ok(core.includes('replace:true, clearHistory: curPage !== \'history\''), 'popstate 被离开确认取消时未还原地址栏');
+  assert.ok(core.includes('let gwPendingPopPage') && core.includes('gwPendingPopPage = page') && core.includes('gwApplyPopPage(pending)'), '离开确认期间浏览器后退被直接丢弃，取消确认后地址栏与页面会脱节');
   assert.ok(core.includes('const PAGE_RENDERERS') && core.includes('const PAGE_LEAVE_HOOKS') && core.includes('function gwRenderCurrentPage()'), '缺少页面渲染/离开钩子注册表，switchPage 仍在堆 if 链');
   assert.ok(core.includes('let gwNavBusy = false;') && core.includes('let gwNavSeq = 0;') && core.includes('if(gwNavBusy) return false;'), '缺少导航互斥锁/序号，异步离开确认期间快速连点会竞态');
   assert.ok(core.includes("item.setAttribute('role', 'button')") && core.includes("item.setAttribute('aria-label', info.title)") && core.includes("gwRail.addEventListener('keydown'"), '侧栏未由 PAGE_INFO 统一补齐可访问性或未支持键盘');
   assert.ok(boot.includes('const __gwBootPage =') && boot.includes('switchPage(__gwBootPage, { replace:true })'), '启动入口未在快照恢复前读取路由页或未用 replace 同步 URL');
+  assert.ok(boot.indexOf('const __gwReset') >= 0 && boot.indexOf('const __gwReset') < boot.indexOf('if(cfgLoad())') && boot.includes('if(!__gwLive && !__gwReset'), 'reset 标记未在快照恢复前读取，cfgReRender 会提前改写 URL 导致重置后跳错页面');
   assert.ok(hs.includes('function hsLeaveHistoryRoute()') && !hs.includes('function hsLeaveHistoryUrl('), '历史页仍保留旧 URL 清理函数，路由口径未收口');
   assert.ok(hs.includes('page=history 由核心路由层统一维护') && !hs.includes("qs.set('page', 'history')"), '历史页仍在重复写 page 参数');
 });

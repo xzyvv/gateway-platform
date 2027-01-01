@@ -1,20 +1,22 @@
 
-/* 启动路由页必须在 cfgLoad/cfgReRender 之前读取：cfgReRender 会调用 switchPage 并同步地址栏，
-   若之后再读 ?page= 可能被同页同步覆盖掉（例如 ?page=overview 被清掉） */
-let previewPage = '';
-try{
-  const __bootSearch = new URLSearchParams(location.search);
-  previewPage = __bootSearch.get('page') || '';
-}catch(e){}
+/* 启动路由页与 reset 标记必须在 cfgLoad/cfgReRender 之前读取：cfgReRender 会调用 switchPage
+   并同步地址栏，若之后再读会被同页同步覆盖（例如 ?page=overview 被清掉，或 ?reset=1 的
+   page 参数被提前删掉导致重置后跳错页面） */
+let __gwSearch = null;
+try{ __gwSearch = new URLSearchParams(location.search); }catch(e){}
+const previewPage = __gwSearch ? (__gwSearch.get('page') || '') : '';
 const __gwBootPage = (typeof gwRoutePageFromUrl === 'function')
   ? gwRoutePageFromUrl()
   : (previewPage && typeof isKnownPage === 'function' && isKnownPage(previewPage) ? previewPage : 'workbench');
+/* 逃生口：?reset=1 清掉本地快照、回到演示数据（配置改坏时不用手动清浏览器存储） */
+const __gwReset = __gwSearch ? (__gwSearch.get('reset') === '1') : false;
 
 /* 本地快照恢复：先把上次的配置装回模型，再重建界面。
    必须放在所有模块初次渲染之后（本文件最后加载），否则界面还是演示数据。
-   live 模式不恢复本地业务快照，改由 live-bridge.js 从网关后端拉取真实配置。 */
+   live 模式不恢复本地业务快照，改由 live-bridge.js 从网关后端拉取真实配置。
+   reset 时跳过恢复，避免先把旧配置渲染出来并触发 URL 同步改写入口参数。 */
 const __gwLive = (typeof GwApi !== 'undefined' && GwApi.mode === 'live');
-if(!__gwLive && typeof cfgLoad === 'function'){
+if(!__gwLive && !__gwReset && typeof cfgLoad === 'function'){
   try{
     if(cfgLoad()) cfgReRender();
   }catch(err){
@@ -28,12 +30,6 @@ if(typeof initPointHome === 'function') initPointHome();
 /* 系统配置里的「日志级别」是日志面板的显示下限：快照恢复后按新级别重排一次 */
 if(typeof applySysEffects === 'function') applySysEffects();
 
-/* 预览入口：?page=overview|forward|toolbox|system 可直接进入对应功能页
-   老浏览器缺少 URLSearchParams 时不能让启动脚本直接抛错，退化为无入口参数 */
-let __gwSearch = null;
-try{ __gwSearch = new URLSearchParams(location.search); }catch(e){}
-/* 逃生口：?reset=1 清掉本地快照、回到演示数据（配置改坏时不用手动清浏览器存储） */
-const __gwReset = __gwSearch ? (__gwSearch.get('reset') === '1') : false;
 if(__gwReset && typeof cfgClear === 'function'){
   cfgClear();
   /* 只去掉 reset 参数，保留 ?api=mock&page=... 等入口参数，避免重置后意外跳到实时登录页 */

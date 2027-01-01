@@ -292,6 +292,7 @@ function gwRenderCurrentPage(){
 /* 导航互斥锁：离开确认是异步的，快速连点侧栏时只允许一次切页，避免旧确认/旧渲染覆盖新页面 */
 let gwNavBusy = false;
 let gwNavSeq = 0;
+let gwPendingPopPage = '';
 async function switchPage(key, opts){
   const options = opts || {};
   if(gwNavBusy) return false;
@@ -332,7 +333,15 @@ async function switchPage(key, opts){
     gwRenderCurrentPage();
     return true;
   } finally {
-    if(seq === gwNavSeq) gwNavBusy = false;
+    if(seq === gwNavSeq){
+      gwNavBusy = false;
+      /* 离开确认期间用户按了浏览器后退：等当前导航结束再处理，避免地址栏与页面脱节 */
+      if(gwPendingPopPage){
+        const pending = gwPendingPopPage;
+        gwPendingPopPage = '';
+        if(pending !== curPage) setTimeout(() => gwApplyPopPage(pending), 0);
+      }
+    }
   }
 }
 /* 侧栏：由 PAGE_INFO 统一补齐可访问性与提示；事件委托绑定一次，支持 Enter / Space */
@@ -365,16 +374,19 @@ if(gwRail){
   });
 }
 /* 浏览器前进 / 后退：按地址栏 page 参数恢复页面；离开确认取消时把地址栏还原到当前页 */
-window.addEventListener('popstate', () => {
-  if(gwNavBusy) return;
-  const page = gwRoutePageFromUrl();
-  if(page === curPage) return;
+function gwApplyPopPage(page){
   Promise.resolve(switchPage(page, { fromPop:true })).then(ok => {
-    if(ok === false) gwSyncRouteUrl(curPage, { replace:true, clearHistory: curPage !== 'history' });
+    if(ok === false && !gwNavBusy) gwSyncRouteUrl(curPage, { replace:true, clearHistory: curPage !== 'history' });
   }).catch(err => {
     try{ console.error('浏览器后退切换页面失败', err); }catch(_e){}
     gwSyncRouteUrl(curPage, { replace:true, clearHistory: curPage !== 'history' });
   });
+}
+window.addEventListener('popstate', () => {
+  const page = gwRoutePageFromUrl();
+  if(page === curPage) return;
+  if(gwNavBusy){ gwPendingPopPage = page; return; }
+  gwApplyPopPage(page);
 });
 /* 未保存修改原因清单：统一供自定义离开/刷新确认使用。
    注意：浏览器不允许在真正的页面卸载阶段展示自定义 DOM，所以不再注册原生

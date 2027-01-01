@@ -681,9 +681,17 @@ function cfgLoad(){
       action: typeof normAlarmAction === 'function' ? normAlarmAction(r.action) : r.action
     }));
   }
-  /* 系统配置：恢复已保存值，未保存的草稿一律丢弃（快照里只有「已保存」的配置） */
+  /* 系统配置：恢复已保存值，未保存的草稿一律丢弃（快照里只有「已保存」的配置）。
+     快照可能来自旧版本或残缺写入：先以默认配置为底逐组合并，避免整组缺失时系统页字段全空、保存校验全挂 */
   if(isObj(o.sys) && typeof sysState !== 'undefined'){
-    swap(sysState, o.sys);
+    const sysBase = (typeof SYS_DEFAULT !== 'undefined' && isObj(SYS_DEFAULT))
+      ? JSON.parse(JSON.stringify(SYS_DEFAULT))
+      : JSON.parse(JSON.stringify(sysState));
+    Object.keys(o.sys).forEach(g => {
+      if(!isObj(o.sys[g])) return;
+      sysBase[g] = Object.assign({}, isObj(sysBase[g]) ? sysBase[g] : {}, o.sys[g]);
+    });
+    swap(sysState, sysBase);
     sysDraft = null;
     sysSavedAt = o.sysSavedAt ? new Date(o.sysSavedAt) : null;
     /* 日志级别是日志面板的显示下限：恢复后立刻按新级别重排 */
