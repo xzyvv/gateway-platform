@@ -261,7 +261,7 @@
               <div class="fp-pgroup" data-proto="MQTT">
                 <div class="fp-fsec">MQTT连接与发布<span class="tag">客户端 ID / 认证 / 主题 / QoS · 常用项</span></div>
                 <div class="fp-frow">
-                  <div class="fld"><label>网关标识（报文 gwId）</label><input id="fwMqttClientId" value="gw_demo_w10" /></div>
+                  <div class="fld"><label>网关标识（报文 gateway_id）</label><input id="fwMqttClientId" value="gw_demo_w10" /></div>
                   <div class="fld"><label>MQTT 客户端 ID<span class="hint">选填 · 留空自动生成</span></label><input id="fwMqttClientIdProto" value="" placeholder="broker ACL 按 ClientId 鉴权时填写" /></div>
                   <div class="fld"><label>认证方式</label><select id="fwMqttAuth"><option>匿名</option><option>用户名 / 密码</option></select></div>
                   <div class="fld off" id="fldMqttUser"><label>用户名</label><input id="fwMqttUser" value="demo" /></div>
@@ -389,7 +389,7 @@
                   <div class="fld full"><label>数据回调路径</label><input id="fwHookPath" value="/api/energy" /></div>
                   <div class="fld"><label>请求方法</label><select id="fwHookMethod"><option>POST</option><option>PUT</option></select></div>
                   <div class="fld"><label>认证方式</label><select id="fwHookAuth"><option>匿名</option><option>Token</option><option>Basic</option></select></div>
-                  <div class="fld"><label>网关标识（报文 gwId）<span class="hint">选填 · 留空沿用 MQTT 目标</span></label><input id="fwHookGatewayId" value="" placeholder="留空沿用启用 MQTT 目标的网关标识" /></div>
+                  <div class="fld"><label>网关标识（报文 gateway_id）<span class="hint">选填 · 留空沿用 MQTT 目标</span></label><input id="fwHookGatewayId" value="" placeholder="留空沿用启用 MQTT 目标的网关标识" /></div>
                   <div class="fld full off" id="fldHookToken"><label id="fwHookTokenLabel">Token</label><input id="fwHookToken" value="" placeholder="Bearer Token，可留空" /></div>
                 </div>
                 <div id="fwTransportSec" class="fw-subsec-group">
@@ -458,67 +458,78 @@
                 </div>
                 <div class="fw-fmt-fields" id="fwFmtFieldsData">
                   <span class="fw-fld-grp">必需参数</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">pointId</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">pointValue</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">pointStatus</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">sampleTsMs</span>
-                  <span class="fw-fld-grp">可选参数<span class="fw-fld-tip">勾选后写入报文</span></span>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfDevName" checked><span>devName</span></label>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">version</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">gateway_id</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">device_id</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">msg_type</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">seq</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">sent_at_ms</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">point_id</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">point_value</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">point_status</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">sampled_at_ms</span>
+                  <span class="fw-fld-grp">可选参数<span class="fw-fld-tip">勾选后写入报文；可读 ISO 时间默认关闭</span></span>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfDevName" checked><span>device_name</span></label>
                   <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfLatest" checked><span>latest</span></label>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfSendTs" checked><span>sendTs</span></label>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfPointName" checked><span>pointName</span></label>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfSendTs"><span>sent_at_iso</span></label>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfPointName" checked><span>point_name</span></label>
                   <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfUnit" checked><span>unit</span></label>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfSampleTs" checked><span>sampleTs</span></label>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfSampleTs"><span>sampled_at_iso</span></label>
                   <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfQuality" checked><span>quality</span></label>
                   <span class="fw-fld-grp">扩展<span class="fw-fld-tip">测点带文本标签时输出，不受勾选控制</span></span>
-                  <span class="fw-fld-chip ctx" title="测点带文本标签时附带 valueText（历史兼容字段）">valueText</span>
+                  <span class="fw-fld-chip ctx" title="测点带文本标签时附带 value_text（历史兼容字段）">value_text</span>
                 </div>
                 <!-- 报警报文字段：全部由网关固定输出，没有可选项，所以只做字段说明不带勾选 -->
                 <div class="fw-fmt-fields" id="fwFmtFieldsAlarm" data-dn>
-                  <span class="fw-fld-grp">报警事件字段</span>
-                  <span class="fw-fld-chip req">msgType</span>
-                  <span class="fw-fld-chip req">eventId</span>
+                  <span class="fw-fld-grp">点级报警事件字段（system_alarm 另带 level/prev_level/free_pct/threshold_pct/message）</span>
+                  <span class="fw-fld-chip req">version</span>
+                  <span class="fw-fld-chip req">msg_type</span>
+                  <span class="fw-fld-chip req">event_id</span>
+                  <span class="fw-fld-chip req">gateway_id</span>
+                  <span class="fw-fld-chip req">device_id</span>
                   <span class="fw-fld-chip req">point_id</span>
                   <span class="fw-fld-chip req">alarm_type</span>
                   <span class="fw-fld-chip req">value</span>
                   <span class="fw-fld-chip req">threshold</span>
                   <span class="fw-fld-chip req">event</span>
-                  <span class="fw-fld-chip req">timestamp</span>
+                  <span class="fw-fld-chip req">occurred_at_ms</span>
                 </div>
                 <div class="fw-fmt-fields" id="fwFmtFieldsCmdReq" data-dn>
-                  <span class="fw-fld-grp">反向控制请求字段</span>
+                  <span class="fw-fld-grp">反向控制请求字段（v2 必需）</span>
                   <span class="fw-fld-chip req">version</span>
                   <span class="fw-fld-chip req">request_id</span>
-                  <span class="fw-fld-chip req">gw_id</span>
-                  <span class="fw-fld-chip req">op</span>
-                  <span class="fw-fld-chip req">ts</span>
-                  <span class="fw-fld-chip req">ttl_ms</span>
-                  <span class="fw-fld-chip req">operator</span>
-                  <span class="fw-fld-chip req">writes[{id,value}]</span>
-                  <span class="fw-fld-chip ctx">idempotency_key（选填）</span>
+                  <span class="fw-fld-chip req">gateway_id</span>
+                  <span class="fw-fld-chip req">operation</span>
+                  <span class="fw-fld-chip req">writes[{point_id,value}]</span>
+                  <span class="fw-fld-grp">可选参数</span>
+                  <span class="fw-fld-chip ctx">sent_at_ms</span>
+                  <span class="fw-fld-chip ctx">ttl_ms</span>
+                  <span class="fw-fld-chip ctx">operator</span>
                 </div>
                 <div class="fw-fmt-fields" id="fwFmtFieldsCmdResp" data-dn>
-                  <span class="fw-fld-grp">反向控制响应字段</span>
+                  <span class="fw-fld-grp">反向控制响应字段（v2 必需）</span>
                   <span class="fw-fld-chip req">version</span>
                   <span class="fw-fld-chip req">request_id</span>
-                  <span class="fw-fld-chip req">gw_id</span>
-                  <span class="fw-fld-chip req">op</span>
+                  <span class="fw-fld-chip req">gateway_id</span>
+                  <span class="fw-fld-chip req">operation</span>
                   <span class="fw-fld-chip req">status</span>
                   <span class="fw-fld-chip req">code</span>
                   <span class="fw-fld-chip req">message</span>
-                  <span class="fw-fld-chip req">results[{id,outcome,value}]</span>
-                  <span class="fw-fld-chip req">ts</span>
+                  <span class="fw-fld-chip req">results[{point_id,outcome,code,retryable,value}]</span>
+                  <span class="fw-fld-chip req">received_at_ms</span>
+                  <span class="fw-fld-chip req">completed_at_ms</span>
                   <span class="fw-fld-chip ctx">results[].message（选填）</span>
+                  <span class="fw-fld-chip ctx">results[].readback / verified（选填）</span>
                 </div>
                 <pre class="fw-fmt-code" id="fwFmtCode"></pre>
                   <div class="fw-fmt-note">
                     <div><b id="fwFmtRouteLabel">Topic</b> <span id="fwFmtRoute"></span></div>
-                    <div class="fwFmtDataNote"><b>必需字段</b>：pointId（测点 ID）、pointValue（测点值）、pointStatus（采集状态：1 成功 / 2 存疑 / 0 失败）、sampleTsMs（毫秒采集时间戳），始终输出。<b>可选字段</b>：devName、latest、sendTs、pointName、unit、sampleTs、quality —— 勾选后写入报文，取消勾选即省略；毫秒值 sendTsMs 恒输出且位于 points 之前。</div>
-                    <div class="fwFmtDataNote"><b>每条测点记录</b>：值与状态合并输出；每台设备报文以 P00 在线状态点开头（本批有数据即在线）。BAD 测点 pointValue 输出 null，不用旧值冒充；qualityReason 仅在非 GOOD 时输出（格式「场景:稳定码」）。<b>latest</b>：true 实时批次 / false 补传批次；<b>seq</b> 单调递增；带文本标签的测点额外输出 valueText。<span id="fwFmtProtoNote"></span></div>
-                    <div class="fwFmtAlarmNote" data-dn><b>报警事件字段</b>：msgType=alarm、eventId（事件唯一 ID）、point_id（点位 ID）、alarm_type（high 高限 / low 低限）、value（触发时的值）、threshold（阈值；recover 固定为 0）、event（trigger 触发 / recover 恢复，成对出现，持续触发只发一次 trigger）、timestamp（UTC 毫秒）。</div>
+                    <div class="fwFmtDataNote"><b>必需字段</b>：version（固定 2）、gateway_id、device_id、msg_type（固定 data）、seq、sent_at_ms（毫秒构建时间戳）；测点 point_id（测点 ID）、point_value（测点值）、point_status（采集状态：1 成功 / 2 存疑 / 0 失败）、sampled_at_ms（毫秒采集时间戳），始终输出。<b>可选字段</b>：device_name、latest、sent_at_iso、point_name、unit、sampled_at_iso、quality —— 勾选后写入报文，取消勾选即省略；勾选后值为空、或 device_name/point_name 与对应 ID 相同时同样省略；sent_at_ms 恒输出且位于 points 之前。</div>
+                    <div class="fwFmtDataNote"><b>每条测点记录</b>：值与状态合并输出；每台设备报文以 P00 在线状态点开头（本批有数据即在线），P00 不输出空单位。bad 测点 point_value 输出 null，不用旧值冒充；quality 为小写 good / uncertain / bad，quality_reason 仅在非 good 时输出（格式「场景:稳定码」）。<b>latest</b>：true 实时批次 / false 补传批次；<b>seq</b> 单调递增；带文本标签的测点额外输出 value_text。<span id="fwFmtProtoNote"></span></div>
+                    <div class="fwFmtAlarmNote" data-dn><b>点级报警事件字段</b>：version=2、msg_type=point_alarm、event_id（事件唯一 ID）、gateway_id、device_id、point_id（点位 ID）、alarm_type（high 高限 / low 低限）、value（触发/恢复时的值）、threshold（阈值；触发时为越限阈值，恢复时为该点位当前配置阈值，配置已移除时省略）、event（trigger 触发 / recover 恢复，成对出现，持续触发只发一次 trigger）、occurred_at_ms（UTC 毫秒）。<b>系统磁盘告警</b>：msg_type=system_alarm，字段为 version、msg_type、event_id、gateway_id、event、level、prev_level、free_pct、threshold_pct、message、occurred_at_ms。</div>
                     <div class="fwFmtAlarmNote" data-dn><b>报警通道</b>：点位阈值报警（报警上限 / 报警下限）走独立事件队列（持久化重试 / 回放）。MQTT 点位报警默认发到 &lt;数据主题&gt;/alarm（可配置报警主题）、系统磁盘告警发到 &lt;报警主题&gt;/system/alarm；Webhook 启用后报警同时投递到报警回调路径（留空复用数据回调地址）；两者同时启用则扇出到两条通道。报警规则页的本地规则只在网关本地生效，不发布北向。<span id="fwFmtAlarmProtoNote"></span></div>
-                    <div class="fwFmtCmdReqNote" data-dn><b>反向控制请求（仅 MQTT 生效）</b>：平台向网关订阅的指令主题发布该 JSON，默认 <code>gateway/&lt;gwId&gt;/cmd/write</code>；<b>version</b> 固定 1，<b>op</b> 仅支持 <code>write_points</code>，<b>request_id</b> 用于响应关联与幂等去重（≤128 字符），<b>idempotency_key</b> 跨 request_id 幂等（同 key 同内容回放首次响应，同 key 不同内容拒绝 IDEMPOTENCY_CONFLICT），<b>ts</b> 为毫秒时间戳，<b>ttl_ms</b> 默认取目标配置（100 ~ 600000），<b>operator</b> 需命中白名单（未配置则不限），<b>writes</b> 默认最多 16 个点位（可配置 1 ~ 64）且不可重复，单条 payload 上限 64 KB；retained 指令会被忽略。</div>
-                    <div class="fwFmtCmdRespNote" data-dn><b>反向控制响应（仅 MQTT 生效）</b>：网关处理完指令后发布到响应主题，默认 <code>gateway/&lt;gwId&gt;/cmd/response</code>，平台按 <b>request_id</b> 关联请求；<b>status</b> 为 <code>ok</code> / <code>partial</code> / <code>failed</code> / <code>rejected</code>，<b>results[].outcome</b> 为 <code>ok</code> / <code>failed</code> / <code>uncertain</code>。响应走独立 QoS 侧通道发布并等待 Broker 确认，不进入数据 outbox / 断点续传队列；同 request_id 重发在去重窗口内直接回放首次响应，不二次写设备。</div>
+                    <div class="fwFmtCmdReqNote" data-dn><b>反向控制请求（仅 MQTT 生效，v2）</b>：平台向网关订阅的指令主题发布该 JSON，默认 <code>gateway/&lt;gwId&gt;/cmd/write</code>。<b>必需</b>：<code>version</code>（固定 2）、<code>request_id</code>、<code>gateway_id</code>（须与网关标识一致）、<code>operation</code>（仅 <code>write_points</code>）、<code>writes</code>（非空数组，每项必需 <code>point_id</code> 与数值 <code>value</code>，点位不可重复，默认最多 16 个、可配置 1 ~ 64）。<b>可选</b>：<code>sent_at_ms</code>（发送端毫秒时间戳，>0 时按 sent_at_ms+ttl_ms 判过期，缺省按网关接收时间）、<code>ttl_ms</code>（默认取目标配置，100 ~ 600000）、<code>operator</code>（配置白名单时必填且须命中）。单条 payload 上限 64 KB；retained 指令会被忽略。仅接受上述规范字段名，未知字段或旧字段名将按 <code>INVALID_PAYLOAD</code> 拒绝；重试请复用同一 <code>request_id</code>。</div>
+                    <div class="fwFmtCmdRespNote" data-dn><b>反向控制响应（仅 MQTT 生效，v2）</b>：网关处理完指令后发布到响应主题，默认 <code>gateway/&lt;gwId&gt;/cmd/response</code>，平台按 <b>request_id</b> 关联请求；<b>必需</b>：<code>version</code>、<code>request_id</code>、<code>gateway_id</code>、<code>operation</code>、<code>status</code>（<code>ok</code> / <code>partial</code> / <code>failed</code> / <code>rejected</code>）、<code>code</code>、<code>message</code>、<code>results</code>（与 writes 一一对应，每项必需 <code>point_id</code> / <code>outcome</code> / <code>code</code> / <code>retryable</code> / <code>value</code>）、<code>received_at_ms</code>、<code>completed_at_ms</code>；<b>可选</b>：<code>results[].message</code>、<code>results[].readback</code>、<code>results[].verified</code>。响应走独立 QoS 侧通道发布并等待 Broker 确认，不进入数据 outbox / 断点续传队列；同 request_id 重发在去重窗口内直接回放首次响应，不二次写设备（去重仅进程内有效，网关重启后失效）。</div>
                     <div class="fwFmtLimitNote" id="fwFmtLimitNote"></div>
                   </div>
                 </div>
@@ -1309,7 +1320,7 @@
                 <div class="d-sec d-sec-first">基本参数</div>
                 <div class="d-grid3">
                   <div class="d-fld"><label>名称</label><input id="dName" value="风机启停"></div>
-                  <div class="d-fld"><label>测点 ID</label><input id="dPid" value="" placeholder="如 P01；转发出站报文里的 pointId"></div>
+                  <div class="d-fld"><label>测点 ID</label><input id="dPid" value="" placeholder="如 P01；转发出站报文里的 point_id"></div>
                   <div class="d-fld"><label>单位</label><input id="dUnit" value="—" list="unitList"><datalist id="unitList"><option value="—"></option><option value="V"></option><option value="A"></option><option value="kW"></option><option value="kWh"></option><option value="kVar"></option><option value="Hz"></option><option value="℃"></option><option value="Pa"></option><option value="m³"></option><option value="m³/h"></option><option value="%"></option><option value="MPa"></option></datalist></div>
                   <div class="d-fld virt-hide"><label>描述</label><input id="dDesc" value="" placeholder="可选，如 1=启动，0=停止"></div>
                   <div class="d-fld"><label>是否启用</label><select id="dEnabled"><option value="1">启用</option><option value="0">停用</option></select></div>
@@ -1542,7 +1553,7 @@
               <div class="modal-grid">
                 <div class="fld"><label>设备名称</label><input id="devName" value="新设备"></div>
                 <div class="fld"><label id="devAddrLabel">从站地址</label><input id="devAddr" value="1"></div>
-                <div class="fld full" id="devIdFld"><label>设备 ID</label><input id="devId" value="" placeholder="如 D001；转发出站报文里的 devId，留空自动编号" /></div>
+                <div class="fld full" id="devIdFld"><label>设备 ID</label><input id="devId" value="" placeholder="如 D001；转发出站报文里的 device_id，留空自动编号" /></div>
                 <div class="fld full" id="devMeterFld"><label>计量类型</label><select id="devMeter"></select>
                   <div class="d-hint" id="devMeterHint">只有「电表」按互感器变比换算；水表 / 热量表 / 气表等只乘点位偏移</div>
                 </div>

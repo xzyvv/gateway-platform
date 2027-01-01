@@ -361,6 +361,9 @@ impl GatewayRuntime {
         // 点位/设备/格式变化但 MQTT 客户端未重建（或重建后同批刷新）时，
         // 把最新报文字段开关与名称/单位快照同步到当前客户端。
         if let Some(meta) = payload_meta {
+            if let Some(state) = &self.alarm_state {
+                state.set_gateway_id(&meta.gateway_id);
+            }
             if let Some(client) = self.mqtt.lock().as_ref() {
                 client.set_payload_meta(meta);
             }
@@ -870,7 +873,12 @@ mod tests {
         let dispatcher = NorthDispatcher::new(rx);
         let dir = tempfile::tempdir().expect("tempdir");
         let runtime = WebhookRuntime::new(dispatcher.clone(), dir.path().join("outbox.db"));
-        let alarm_state = Arc::new(AlarmRuntimeState::new(Vec::new(), None, "gw/data"));
+        let alarm_state = Arc::new(AlarmRuntimeState::new(
+            Vec::new(),
+            None,
+            "gw/data",
+            "gateway",
+        ));
         let gateway = crate::runtime::gateway::test_support::gateway_runtime_with_webhook_for_test(
             alarm_state.clone(),
             runtime.clone(),
@@ -954,6 +962,7 @@ mod tests {
             Vec::new(),
             None,
             "test/topic",
+            "gateway",
         ));
         let runtime = crate::runtime::gateway::test_support::gateway_runtime_with_fake_bus_and_alarm_state_for_test(
             alarm_state.clone(),
@@ -985,6 +994,7 @@ mod tests {
             Vec::new(),
             None,
             "test/topic",
+            "gateway",
         ));
         let runtime = crate::runtime::gateway::test_support::gateway_runtime_with_fake_bus_and_alarm_state_for_test(
             alarm_state.clone(),

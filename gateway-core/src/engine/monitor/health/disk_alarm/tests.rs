@@ -118,19 +118,20 @@ fn level_code_roundtrip_and_ordering() {
 /// 边沿判定：档位不变不产生事件（否则每 60s 刷一次屏）。
 #[test]
 fn event_is_none_when_level_unchanged() {
-    assert!(disk_alarm_event(DiskLevel::Warn, DiskLevel::Warn, 20.0).is_none());
-    assert!(disk_alarm_event(DiskLevel::Ok, DiskLevel::Ok, 80.0).is_none());
+    assert!(disk_alarm_event(DiskLevel::Warn, DiskLevel::Warn, 20.0, "gateway").is_none());
+    assert!(disk_alarm_event(DiskLevel::Ok, DiskLevel::Ok, 80.0, "gateway").is_none());
 }
 
 /// 边沿判定：恶化 = trigger，回落 = recover。
 #[test]
 fn event_direction_follows_level_change() {
-    let up = disk_alarm_event(DiskLevel::Ok, DiskLevel::Warn, 20.0).expect("应产生事件");
+    let up = disk_alarm_event(DiskLevel::Ok, DiskLevel::Warn, 20.0, "gateway").expect("应产生事件");
     assert_eq!(up.event, "trigger");
     assert_eq!(up.prev_level, "ok");
     assert_eq!(up.level, "warn");
 
-    let down = disk_alarm_event(DiskLevel::Warn, DiskLevel::Ok, 60.0).expect("应产生事件");
+    let down =
+        disk_alarm_event(DiskLevel::Warn, DiskLevel::Ok, 60.0, "gateway").expect("应产生事件");
     assert_eq!(down.event, "recover");
     assert_eq!(down.prev_level, "warn");
     assert_eq!(down.level, "ok");
@@ -139,13 +140,33 @@ fn event_direction_follows_level_change() {
 /// 事件载荷字段：阈值取变化后档位对应的线，数值原样带上。
 #[test]
 fn event_payload_carries_threshold_and_free_pct() {
-    let ev = disk_alarm_event(DiskLevel::Ok, DiskLevel::Critical, 12.5).expect("应产生事件");
+    let ev = disk_alarm_event(DiskLevel::Ok, DiskLevel::Critical, 12.5, "gw1").expect("应产生事件");
     assert_eq!(ev.level, "critical");
     assert_eq!(ev.prev_level, "ok");
     assert_eq!(ev.free_pct, 12.5);
     assert_eq!(ev.threshold_pct, DISK_CRITICAL_THRESHOLD_PCT);
     assert!(!ev.message.is_empty());
     assert!(ev.timestamp > 0);
+
+    let v = serde_json::to_value(&ev).expect("磁盘告警应可序列化");
+    assert_eq!(v["version"], 2);
+    assert_eq!(v["msg_type"], "system_alarm");
+    assert_eq!(v["gateway_id"], "gw1");
+    assert_eq!(v["event"], "trigger");
+    assert_eq!(v["level"], "critical");
+    assert_eq!(v["prev_level"], "ok");
+    assert_eq!(v["free_pct"], 12.5);
+    assert_eq!(v["threshold_pct"], DISK_CRITICAL_THRESHOLD_PCT);
+    assert_eq!(v["occurred_at_ms"], ev.timestamp);
+    for legacy in [
+        "msgType",
+        "prevLevel",
+        "freePct",
+        "thresholdPct",
+        "timestampMs",
+    ] {
+        assert!(v.get(legacy).is_none(), "不应输出旧字段 {legacy}: {v}");
+    }
 }
 
 /// 外呼 topic：系统级告警走独立后缀，不与点级报警混流。
@@ -159,7 +180,7 @@ fn notifier_topic_has_system_alarm_suffix() {
 #[test]
 fn publish_without_publisher_is_noop() {
     let notifier = DiskAlarmNotifier::new(None, "t");
-    let ev = disk_alarm_event(DiskLevel::Ok, DiskLevel::Warn, 20.0).expect("应产生事件");
+    let ev = disk_alarm_event(DiskLevel::Ok, DiskLevel::Warn, 20.0, "gateway").expect("应产生事件");
     notifier.publish(&ev);
 }
 

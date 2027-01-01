@@ -26,10 +26,14 @@ use command_dedup::DedupCache;
 
 #[path = "command_response.rs"]
 mod command_response;
-use command_response::{build_write_response, idempotency_fingerprint, now_ms};
+use command_response::{build_write_response, now_ms};
 
 /// 单条指令 payload 上限（防御超大报文占用内存/解析 CPU）。
 pub const MAX_COMMAND_PAYLOAD_BYTES: usize = 64 * 1024;
+/// 当前支持的协议版本：仅 v2（规范参数名与必需/可选字段）。
+pub const SUPPORTED_COMMAND_VERSIONS: &[u32] = &[2];
+/// 当前协议版本支持的指令操作列表（供状态接口做能力声明）。
+pub const SUPPORTED_COMMAND_OPERATIONS: &[&str] = &["write_points"];
 /// 指令事件循环 → worker 的有界通道容量；满时丢弃并计数，不阻塞事件循环。
 pub const COMMAND_CHANNEL_CAPACITY: usize = 64;
 /// request_id 去重缓存保底保留时长（毫秒）与条目上限。
@@ -50,9 +54,14 @@ pub trait PointWriteExecutor: Send + Sync {
 /// 响应中的逐条写结果。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CommandResultItem {
-    pub id: String,
+    pub point_id: String,
     /// ok / failed / uncertain
     pub outcome: String,
+    /// 逐点机器可读结果码：OK / NOT_FOUND / NOT_WRITABLE / OUT_OF_RANGE / NO_COLLECTOR /
+    /// WRITE_FAILED / WRITE_UNCERTAIN / RESULT_MISSING
+    pub code: String,
+    /// 该点位是否可安全重试：明确失败为 true，成功/结果未知为 false
+    pub retryable: bool,
     pub value: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -64,19 +73,22 @@ pub struct CommandResultItem {
     pub verified: Option<bool>,
 }
 
-/// 指令响应 JSON 契约（version=1）。
+/// 指令响应 JSON 契约：统一使用 v2 规范字段名。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CommandResponse {
     pub version: u32,
     pub request_id: String,
-    pub gw_id: String,
-    pub op: String,
+    pub gateway_id: String,
+    pub operation: String,
     /// ok / partial / failed / rejected
     pub status: String,
     pub code: String,
     pub message: String,
     pub results: Vec<CommandResultItem>,
-    pub ts: u64,
+    /// 网关收到指令的时间（毫秒）
+    pub received_at_ms: u64,
+    /// 网关处理完成 / 组装响应的时间（毫秒）
+    pub completed_at_ms: u64,
 }
 
 /// 最近一次指令处理健康快照（供状态接口/调试面板展示）。
@@ -90,31 +102,32 @@ pub struct CommandHealth {
     pub last_message: String,
 }
 
+/// 请求契约：仅支持 v2 规范字段名，拒绝未知/旧字段。
 #[derive(Debug, Deserialize)]
-struct RawCommand {
+#[serde(deny_unknown_fields)]
+struct CommandRequest {
     #[serde(default)]
     version: Option<u32>,
     #[serde(default)]
     request_id: Option<String>,
     #[serde(default)]
-    gw_id: Option<String>,
+    gateway_id: Option<String>,
     #[serde(default)]
-    op: Option<String>,
+    operation: Option<String>,
     #[serde(default)]
-    ts: Option<u64>,
+    sent_at_ms: Option<u64>,
     #[serde(default)]
     ttl_ms: Option<u64>,
     #[serde(default)]
     operator: Option<String>,
     #[serde(default)]
-    idempotency_key: Option<String>,
-    #[serde(default)]
-    writes: Option<Vec<RawWrite>>,
+    writes: Option<Vec<CommandWrite>>,
 }
 
 #[derive(Debug, Deserialize)]
-struct RawWrite {
-    id: String,
+#[serde(deny_unknown_fields)]
+struct CommandWrite {
+    point_id: String,
     value: f64,
 }
 
@@ -183,8 +196,9 @@ impl CommandProcessor {
 
     /// 处理一条原始 payload，返回响应（不负责发布），并更新健康快照。
     pub(crate) async fn handle(&self, payload: &[u8]) -> CommandResponse {
-        self.health.write().last_received_at_ms = Some(now_ms());
-        let response = self.handle_inner(payload).await;
+        let received_at_ms = now_ms();
+        self.health.write().last_received_at_ms = Some(received_at_ms);
+        let response = self.handle_inner(payload, received_at_ms).await;
         {
             let mut health = self.health.write();
             health.last_processed_at_ms = Some(now_ms());
@@ -196,14 +210,14 @@ impl CommandProcessor {
         response
     }
 
-    async fn handle_inner(&self, payload: &[u8]) -> CommandResponse {
+    async fn handle_inner(&self, payload: &[u8], received_at_ms: u64) -> CommandResponse {
         let _guard = self.process_lock.lock().await;
-        let now = now_ms();
-        let gw_id = self.config.effective_gateway_id().to_string();
+        let now = received_at_ms;
+        let gateway_id = self.config.effective_gateway_id().to_string();
         if payload.len() > MAX_COMMAND_PAYLOAD_BYTES {
             return self.reject(
                 "",
-                &gw_id,
+                &gateway_id,
                 "",
                 "INVALID_PAYLOAD",
                 format!(
@@ -218,14 +232,14 @@ impl CommandProcessor {
             Err(e) => {
                 return self.reject(
                     "",
-                    &gw_id,
+                    &gateway_id,
                     "",
                     "INVALID_PAYLOAD",
                     format!("指令不是合法 JSON: {e}"),
                 );
             }
         };
-        let raw: RawCommand = match serde_json::from_value(value.clone()) {
+        let command: CommandRequest = match serde_json::from_value(value.clone()) {
             Ok(r) => r,
             Err(e) => {
                 let rid = value
@@ -236,14 +250,15 @@ impl CommandProcessor {
                     .to_string();
                 return self.reject(
                     &rid,
-                    &gw_id,
+                    &gateway_id,
                     "",
                     "INVALID_PAYLOAD",
                     format!("指令字段不合法: {e}"),
                 );
             }
         };
-        let rid_raw = raw.request_id.clone().unwrap_or_default();
+        let f_point = "writes[].point_id";
+        let rid_raw = command.request_id.clone().unwrap_or_default();
         let request_id = rid_raw.trim().to_string();
         if request_id.is_empty()
             || request_id.chars().count() > 128
@@ -251,43 +266,71 @@ impl CommandProcessor {
         {
             return self.reject(
                 &request_id,
-                &gw_id,
-                raw.op.as_deref().unwrap_or(""),
+                &gateway_id,
+                command.operation.as_deref().unwrap_or(""),
                 "INVALID_REQUEST_ID",
                 "request_id 必须为非空字符串（<=128 字符且不含控制字符）",
             );
         }
-        if raw.version != Some(1) {
+        let Some(version) = command.version else {
+            return self.reject(
+                &request_id,
+                &gateway_id,
+                command.operation.as_deref().unwrap_or(""),
+                "INVALID_PAYLOAD",
+                "缺少必需字段 version",
+            );
+        };
+        if version != 2 {
             let resp = self.reject(
                 &request_id,
-                &gw_id,
-                raw.op.as_deref().unwrap_or(""),
+                &gateway_id,
+                command.operation.as_deref().unwrap_or(""),
                 "UNSUPPORTED_VERSION",
-                format!("仅支持 version=1，当前 {:?}", raw.version),
+                format!("仅支持 version=2，当前 {version}"),
             );
             self.cache_and_count(request_id, resp.clone(), now);
             return resp;
         }
-        let op = raw.op.clone().unwrap_or_default();
-        if op != "write_points" {
+        let Some(operation) = command.operation.clone() else {
+            return self.reject(
+                &request_id,
+                &gateway_id,
+                "",
+                "INVALID_PAYLOAD",
+                "缺少必需字段 operation",
+            );
+        };
+        if !SUPPORTED_COMMAND_OPERATIONS.contains(&operation.as_str()) {
             let resp = self.reject(
                 &request_id,
-                &gw_id,
-                &op,
-                "UNSUPPORTED_OP",
-                format!("仅支持 op=write_points，当前 \"{op}\""),
+                &gateway_id,
+                &operation,
+                "UNSUPPORTED_OPERATION",
+                format!("仅支持 operation=write_points，当前 \"{operation}\""),
             );
             self.cache_and_count(request_id, resp.clone(), now);
             return resp;
         }
-        let req_gw = raw.gw_id.as_deref().unwrap_or("").trim();
-        if !req_gw.is_empty() && req_gw != gw_id {
+        let req_gw = command.gateway_id.as_deref().unwrap_or("").trim();
+        if req_gw.is_empty() {
             let resp = self.reject(
                 &request_id,
-                &gw_id,
-                &op,
-                "GW_MISMATCH",
-                format!("指令 gw_id=\"{req_gw}\" 与网关标识 \"{gw_id}\" 不一致"),
+                &gateway_id,
+                &operation,
+                "GATEWAY_ID_REQUIRED",
+                "必须携带非空 gateway_id",
+            );
+            self.cache_and_count(request_id, resp.clone(), now);
+            return resp;
+        }
+        if req_gw != gateway_id {
+            let resp = self.reject(
+                &request_id,
+                &gateway_id,
+                &operation,
+                "GATEWAY_ID_MISMATCH",
+                format!("指令 gateway_id=\"{req_gw}\" 与网关标识 \"{gateway_id}\" 不一致"),
             );
             self.cache_and_count(request_id, resp.clone(), now);
             return resp;
@@ -297,61 +340,54 @@ impl CommandProcessor {
             self.metrics.inc_mqtt_command_replayed();
             return cached;
         }
-        let ttl_ms = raw.ttl_ms.unwrap_or(self.config.command.default_ttl_ms);
+        let Some(raw_writes) = command.writes else {
+            return self.reject(
+                &request_id,
+                &gateway_id,
+                &operation,
+                "INVALID_PAYLOAD",
+                "缺少必需字段 writes",
+            );
+        };
+        let ttl_ms = command.ttl_ms.unwrap_or(self.config.command.default_ttl_ms);
         if !(1..=MQTT_COMMAND_TTL_MAX_MS).contains(&ttl_ms) {
             let resp = self.reject(
                 &request_id,
-                &gw_id,
-                &op,
+                &gateway_id,
+                &operation,
                 "INVALID_TTL",
                 format!("ttl_ms={ttl_ms} 超出允许范围 [1, {MQTT_COMMAND_TTL_MAX_MS}]"),
             );
             self.cache_and_count(request_id, resp.clone(), now);
             return resp;
         }
-        let expires_at = match raw.ts.filter(|t| *t > 0) {
-            Some(ts) => ts.saturating_add(ttl_ms),
-            None => now.saturating_add(ttl_ms),
+        /* TTL 口径：携带 sent_at_ms>0 时按发送端时间戳 + ttl_ms 判过期，用于拦截
+        Broker 离线队列/持久会话重连后投递的旧指令；缺省或为 0 时按网关接收时间
+        received_at_ms + ttl_ms。响应同时返回接收/完成时间便于排查时钟偏差。 */
+        let expires_at = match command.sent_at_ms.filter(|t| *t > 0) {
+            Some(sent_at_ms) => sent_at_ms.saturating_add(ttl_ms),
+            None => received_at_ms.saturating_add(ttl_ms),
         };
-        if now > expires_at {
+        if received_at_ms > expires_at {
             let resp = self.reject(
                 &request_id,
-                &gw_id,
-                &op,
+                &gateway_id,
+                &operation,
                 "EXPIRED",
-                format!("指令已过期（ts+ttl_ms={expires_at}，当前 {now}）"),
+                format!("指令已过期（sent_at_ms+ttl_ms={expires_at}，当前 {now}）"),
             );
             self.cache_and_count(request_id, resp.clone(), now);
             return resp;
         }
-        if let Some(key) = raw.idempotency_key.as_deref() {
-            if key.chars().count() > 128 || key.chars().any(|c| c.is_control()) {
-                let resp = self.reject(
-                    &request_id,
-                    &gw_id,
-                    &op,
-                    "INVALID_IDEMPOTENCY_KEY",
-                    "idempotency_key 长度不能超过 128 字符且不能含控制字符",
-                );
-                self.cache_and_count(request_id, resp.clone(), now);
-                return resp;
-            }
-        }
-        let idem_key = raw
-            .idempotency_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .map(str::to_string);
-        let operator_raw = raw.operator.unwrap_or_default();
+        let operator_raw = command.operator.unwrap_or_default();
         let operator = operator_raw.trim().to_string();
         if operator.chars().count() > MQTT_COMMAND_OPERATOR_MAX_LEN
             || operator.chars().any(|c| c.is_control())
         {
             let resp = self.reject(
                 &request_id,
-                &gw_id,
-                &op,
+                &gateway_id,
+                &operation,
                 "INVALID_OPERATOR",
                 format!(
                     "operator 长度不能超过 {MQTT_COMMAND_OPERATOR_MAX_LEN} 字符且不能含控制字符"
@@ -368,8 +404,8 @@ impl CommandProcessor {
         {
             let resp = self.reject(
                 &request_id,
-                &gw_id,
-                &op,
+                &gateway_id,
+                &operation,
                 "OPERATOR_NOT_ALLOWED",
                 if operator.is_empty() {
                     "已配置操作员白名单，指令必须携带 operator".to_string()
@@ -380,12 +416,11 @@ impl CommandProcessor {
             self.cache_and_count(request_id, resp.clone(), now);
             return resp;
         }
-        let raw_writes = raw.writes.unwrap_or_default();
         if raw_writes.is_empty() {
             let resp = self.reject(
                 &request_id,
-                &gw_id,
-                &op,
+                &gateway_id,
+                &operation,
                 "INVALID_PAYLOAD",
                 "writes 不能为空",
             );
@@ -395,8 +430,8 @@ impl CommandProcessor {
         if raw_writes.len() > self.config.command.max_writes {
             let resp = self.reject(
                 &request_id,
-                &gw_id,
-                &op,
+                &gateway_id,
+                &operation,
                 "TOO_MANY_WRITES",
                 format!(
                     "writes 数量 {} 超过上限 {}",
@@ -410,14 +445,14 @@ impl CommandProcessor {
         let mut seen = std::collections::HashSet::with_capacity(raw_writes.len());
         let mut writes = Vec::with_capacity(raw_writes.len());
         for w in raw_writes {
-            let id = w.id.trim().to_string();
+            let id = w.point_id.trim().to_string();
             if id.is_empty() || id.chars().count() > 256 || id.chars().any(|c| c.is_control()) {
                 let resp = self.reject(
                     &request_id,
-                    &gw_id,
-                    &op,
+                    &gateway_id,
+                    &operation,
                     "INVALID_POINT_ID",
-                    "writes[].id 必须为非空字符串（<=256 字符且不含控制字符）",
+                    format!("{f_point} 必须为非空字符串（<=256 字符且不含控制字符）"),
                 );
                 self.cache_and_count(request_id, resp.clone(), now);
                 return resp;
@@ -425,8 +460,8 @@ impl CommandProcessor {
             if !seen.insert(id.clone()) {
                 let resp = self.reject(
                     &request_id,
-                    &gw_id,
-                    &op,
+                    &gateway_id,
+                    &operation,
                     "DUPLICATE_POINT",
                     format!("writes 中存在重复点位 id: {id}"),
                 );
@@ -436,8 +471,8 @@ impl CommandProcessor {
             if !w.value.is_finite() {
                 let resp = self.reject(
                     &request_id,
-                    &gw_id,
-                    &op,
+                    &gateway_id,
+                    &operation,
                     "INVALID_POINT_VALUE",
                     format!("点位 {id} 的写入值不是有限数值"),
                 );
@@ -447,93 +482,73 @@ impl CommandProcessor {
             writes.push(WriteRequest { id, value: w.value });
         }
 
-        // idempotency_key 跨 request_id 幂等：同 key 同内容回放首次响应，同 key 不同内容拒绝冲突。
-        let idem_fp = idem_key
-            .as_ref()
-            .map(|_| idempotency_fingerprint(&writes, &operator));
-        if let (Some(key), Some(fp)) = (idem_key.as_ref(), idem_fp.as_ref()) {
-            let idem_hit = {
-                let mut cache = self.dedup.lock();
-                cache.get_idem(key, now, fp)
-            };
-            match idem_hit {
-                Some(Ok(mut cached)) => {
-                    cached.request_id = request_id;
-                    self.metrics.inc_mqtt_command_replayed();
-                    return cached;
-                }
-                Some(Err(())) => {
-                    let resp = self.reject(
-                        &request_id,
-                        &gw_id,
-                        &op,
-                        "IDEMPOTENCY_CONFLICT",
-                        "idempotency_key 已用于另一条内容不同的指令",
-                    );
-                    self.cache_and_count(request_id, resp.clone(), now);
-                    return resp;
-                }
-                None => {}
-            }
-        }
-
         let executor = self.executor.read().clone();
         let Some(executor) = executor else {
             // 启动期执行器尚未注入属于暂时状态：不写去重缓存，避免污染 request_id
             return self.reject(
                 &request_id,
-                &gw_id,
-                &op,
+                &gateway_id,
+                &operation,
                 "EXECUTOR_UNAVAILABLE",
                 "写执行器尚未就绪（网关仍在启动或写服务不可用）",
             );
         };
-        let op_for_ctx = (!operator.is_empty()).then(|| operator.clone());
-        let results = match executor.execute_writes(writes.clone(), op_for_ctx).await {
+        let operator_ctx = (!operator.is_empty()).then(|| operator.clone());
+        let results = match executor.execute_writes(writes.clone(), operator_ctx).await {
             Ok(r) => r,
             Err(e) => {
+                let completed_at_ms = now_ms();
                 let resp = CommandResponse {
-                    version: 1,
+                    version: 2,
                     request_id: request_id.clone(),
-                    gw_id,
-                    op,
+                    gateway_id,
+                    operation,
                     status: "failed".to_string(),
                     code: "EXECUTOR_ERROR".to_string(),
                     message: format!("写执行失败: {e}"),
                     results: Vec::new(),
-                    ts: now,
+                    received_at_ms,
+                    completed_at_ms,
                 };
                 self.cache_and_count(request_id, resp.clone(), now);
                 return resp;
             }
         };
-        let resp = build_write_response(&request_id, &gw_id, &op, &writes, results, now);
+        let completed_at_ms = now_ms();
+        let resp = build_write_response(
+            &request_id,
+            &gateway_id,
+            &operation,
+            &writes,
+            results,
+            received_at_ms,
+            completed_at_ms,
+        );
         self.cache_and_count(request_id.clone(), resp.clone(), now);
-        if let (Some(key), Some(fp)) = (idem_key, idem_fp) {
-            self.dedup.lock().bind_idem(key, fp, &request_id);
-        }
         resp
     }
 
     fn reject(
         &self,
         request_id: &str,
-        gw_id: &str,
-        op: &str,
+        gateway_id: &str,
+        operation: &str,
         code: &str,
         message: impl Into<String>,
     ) -> CommandResponse {
         self.metrics.inc_mqtt_command_rejected();
+        let ts = now_ms();
         CommandResponse {
-            version: 1,
+            version: 2,
             request_id: request_id.to_string(),
-            gw_id: gw_id.to_string(),
-            op: op.to_string(),
+            gateway_id: gateway_id.to_string(),
+            operation: operation.to_string(),
             status: "rejected".to_string(),
             code: code.to_string(),
             message: message.into(),
             results: Vec::new(),
-            ts: now_ms(),
+            received_at_ms: ts,
+            completed_at_ms: ts,
         }
     }
 
@@ -545,7 +560,7 @@ impl CommandProcessor {
             _ => {}
         }
         let ttl = response
-            .ts
+            .completed_at_ms
             .saturating_sub(now)
             .saturating_add(self.config.command.default_ttl_ms);
         self.dedup.lock().insert(request_id, response, now, ttl);

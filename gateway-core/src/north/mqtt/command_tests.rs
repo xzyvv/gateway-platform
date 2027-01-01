@@ -53,9 +53,9 @@ fn processor(exec: Arc<FakeExecutor>) -> CommandProcessor {
     p
 }
 
-fn cmd_json(rid: &str, ts: u64, ttl: u64, operator: &str, writes: &str) -> Vec<u8> {
+fn cmd_json(rid: &str, sent_at_ms: u64, ttl: u64, operator: &str, writes: &str) -> Vec<u8> {
     format!(
-        r#"{{"version":1,"request_id":"{rid}","gw_id":"gateway","op":"write_points","ts":{ts},"ttl_ms":{ttl},"operator":"{operator}","writes":{writes}}}"#
+        r#"{{"version":2,"request_id":"{rid}","gateway_id":"gateway","operation":"write_points","sent_at_ms":{sent_at_ms},"ttl_ms":{ttl},"operator":"{operator}","writes":{writes}}}"#
     )
     .into_bytes()
 }
@@ -68,7 +68,13 @@ async fn ok_write_returns_ok_and_dedups_request_id() {
     });
     let p = processor(exec.clone());
     let now = now_ms();
-    let payload = cmd_json("r1", now, 5000, "alice", r#"[{"id":"p1","value":12.5}]"#);
+    let payload = cmd_json(
+        "r1",
+        now,
+        5000,
+        "alice",
+        r#"[{"point_id":"p1","value":12.5}]"#,
+    );
     let r1 = p.handle(&payload).await;
     assert_eq!(r1.status, "ok");
     assert_eq!(r1.code, "OK");
@@ -102,7 +108,7 @@ async fn expired_ttl_is_rejected_without_executing() {
         now.saturating_sub(10_000),
         1_000,
         "alice",
-        r#"[{"id":"p1","value":1}]"#,
+        r#"[{"point_id":"p1","value":1}]"#,
     );
     let r = p.handle(&payload).await;
     assert_eq!(r.status, "rejected");
@@ -124,7 +130,7 @@ async fn operator_whitelist_and_write_limit_enforced() {
             now,
             5000,
             "bob",
-            r#"[{"id":"p1","value":1}]"#,
+            r#"[{"point_id":"p1","value":1}]"#,
         ))
         .await;
     assert_eq!(r.status, "rejected");
@@ -135,7 +141,7 @@ async fn operator_whitelist_and_write_limit_enforced() {
             now,
             5000,
             "alice",
-            r#"[{"id":"p1","value":1},{"id":"p2","value":2},{"id":"p3","value":3}]"#,
+            r#"[{"point_id":"p1","value":1},{"point_id":"p2","value":2},{"point_id":"p3","value":3}]"#,
         ))
         .await;
     assert_eq!(r.code, "TOO_MANY_WRITES");
@@ -166,17 +172,114 @@ async fn partial_and_rejected_results_map_to_status() {
             now,
             5000,
             "alice",
-            r#"[{"id":"p1","value":1},{"id":"p2","value":2}]"#,
+            r#"[{"point_id":"p1","value":1},{"point_id":"p2","value":2}]"#,
         ))
         .await;
     assert_eq!(r.status, "partial");
     assert_eq!(r.code, "PARTIAL");
     assert_eq!(r.results[1].outcome, "failed");
+    assert_eq!(r.results[1].code, "NOT_WRITABLE");
+    assert!(!r.results[1].retryable, "被拒写为永久错误，不应自动重试");
+    assert_eq!(r.results[0].code, "OK");
+    assert!(!r.results[0].retryable);
+    assert!(r.received_at_ms > 0 && r.completed_at_ms >= r.received_at_ms);
     assert!(r.results[1]
         .message
         .as_deref()
         .unwrap()
         .contains("not_writable"));
+}
+
+#[tokio::test]
+async fn missing_executor_results_are_filled_as_uncertain() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![ok_result("p1", 1.0)],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec);
+    let now = now_ms();
+    let r = p
+        .handle(&cmd_json(
+            "r-missing",
+            now,
+            5000,
+            "alice",
+            r#"[{"point_id":"p1","value":1},{"point_id":"p2","value":2}]"#,
+        ))
+        .await;
+    assert_eq!(r.results.len(), 2, "results 必须与 writes 一一对应");
+    assert_eq!(r.results[1].point_id, "p2");
+    assert_eq!(r.results[1].outcome, "uncertain");
+    assert_eq!(r.results[1].code, "RESULT_MISSING");
+    assert!(!r.results[1].retryable);
+    assert_eq!(r.results[1].value, 2.0);
+    assert_eq!(r.status, "partial");
+    assert_eq!(r.results.len(), 2);
+}
+
+#[tokio::test]
+async fn request_and_response_use_normalized_field_names() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![ok_result("p1", 1.0)],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec);
+    let now = now_ms();
+    let payload = format!(
+        r#"{{"version":2,"request_id":"r-v2","gateway_id":"gateway","operation":"write_points","sent_at_ms":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"point_id":"p1","value":1}}]}}"#
+    );
+    let r = p.handle(payload.as_bytes()).await;
+    assert_eq!(r.version, 2);
+    assert_eq!(r.status, "ok", "{}", r.message);
+    let v = serde_json::to_value(&r).expect("response json");
+    assert_eq!(v["version"], 2);
+    assert_eq!(v["gateway_id"], "gateway");
+    assert!(v.get("gw_id").is_none());
+    assert_eq!(v["operation"], "write_points");
+    assert!(v.get("op").is_none());
+    assert!(v.get("received_at_ms").is_some());
+    assert!(v.get("completed_at_ms").is_some());
+    assert!(v.get("received_ts").is_none());
+    assert!(v.get("executed_ts").is_none());
+    assert!(v.get("ts").is_none());
+    assert_eq!(v["results"][0]["point_id"], "p1");
+    assert!(v["results"][0].get("id").is_none());
+    assert!(v.get("summary").is_none());
+}
+
+#[tokio::test]
+async fn requires_gateway_id_and_rejects_legacy_field_names() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![ok_result("p1", 1.0)],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec);
+    let now = now_ms();
+    let missing_gw = format!(
+        r#"{{"version":2,"request_id":"r-v2-nogw","operation":"write_points","sent_at_ms":{now},"ttl_ms":5000,"writes":[{{"point_id":"p1","value":1}}]}}"#
+    );
+    let r = p.handle(missing_gw.as_bytes()).await;
+    assert_eq!(r.version, 2);
+    assert_eq!(r.status, "rejected");
+    assert_eq!(r.code, "GATEWAY_ID_REQUIRED");
+
+    /* 旧字段名（gw_id/op/ts/writes[].id）一律按未知字段拒绝 */
+    let old_names = format!(
+        r#"{{"version":2,"request_id":"r-old","gw_id":"gateway","op":"write_points","ts":{now},"ttl_ms":5000,"writes":[{{"id":"p1","value":1}}]}}"#
+    );
+    let r = p.handle(old_names.as_bytes()).await;
+    assert_eq!(r.version, 2);
+    assert_eq!(r.status, "rejected");
+    assert_eq!(r.code, "INVALID_PAYLOAD");
+
+    /* 已移除冗余的 idempotency_key：显式拒绝，避免调用方误以为仍生效 */
+    let with_idem = format!(
+        r#"{{"version":2,"request_id":"r-idem","gateway_id":"gateway","operation":"write_points","sent_at_ms":{now},"ttl_ms":5000,"idempotency_key":"k","writes":[{{"point_id":"p1","value":1}}]}}"#
+    );
+    let r = p.handle(with_idem.as_bytes()).await;
+    assert_eq!(r.version, 2);
+    assert_eq!(r.status, "rejected");
+    assert_eq!(r.code, "INVALID_PAYLOAD");
 }
 
 #[tokio::test]
@@ -190,10 +293,36 @@ async fn invalid_payload_and_version_are_rejected() {
     assert_eq!(r.code, "INVALID_PAYLOAD");
     let now = now_ms();
     let payload = format!(
-        r#"{{"version":2,"request_id":"r-ver","op":"write_points","ts":{now},"writes":[]}}"#
+        r#"{{"version":3,"request_id":"r-ver","operation":"write_points","sent_at_ms":{now},"writes":[]}}"#
     );
     let r = p.handle(payload.as_bytes()).await;
     assert_eq!(r.code, "UNSUPPORTED_VERSION");
+    let legacy = format!(
+        r#"{{"version":1,"request_id":"r-ver1","gateway_id":"gateway","operation":"write_points","sent_at_ms":{now},"writes":[]}}"#
+    );
+    let r = p.handle(legacy.as_bytes()).await;
+    assert_eq!(r.code, "UNSUPPORTED_VERSION");
+
+    let no_version = format!(
+        r#"{{"request_id":"r-no-ver","gateway_id":"gateway","operation":"write_points","sent_at_ms":{now},"writes":[{{"point_id":"p1","value":1}}]}}"#
+    );
+    let r = p.handle(no_version.as_bytes()).await;
+    assert_eq!(r.code, "INVALID_PAYLOAD");
+    assert!(r.message.contains("version"), "{}", r.message);
+
+    let no_operation = format!(
+        r#"{{"version":2,"request_id":"r-no-op","gateway_id":"gateway","sent_at_ms":{now},"writes":[{{"point_id":"p1","value":1}}]}}"#
+    );
+    let r = p.handle(no_operation.as_bytes()).await;
+    assert_eq!(r.code, "INVALID_PAYLOAD");
+    assert!(r.message.contains("operation"), "{}", r.message);
+
+    let no_writes = format!(
+        r#"{{"version":2,"request_id":"r-no-writes","gateway_id":"gateway","operation":"write_points","sent_at_ms":{now}}}"#
+    );
+    let r = p.handle(no_writes.as_bytes()).await;
+    assert_eq!(r.code, "INVALID_PAYLOAD");
+    assert!(r.message.contains("writes"), "{}", r.message);
 }
 
 #[test]
@@ -209,15 +338,16 @@ fn broker_debug_waiter_is_unique_and_receives_once() {
         "同一 request_id 不允许并发等待"
     );
     let resp = CommandResponse {
-        version: 1,
+        version: 2,
         request_id: "w1".into(),
-        gw_id: "gateway".into(),
-        op: "write_points".into(),
+        gateway_id: "gateway".into(),
+        operation: "write_points".into(),
         status: "ok".into(),
         code: "OK".into(),
         message: "done".into(),
         results: vec![],
-        ts: 1,
+        received_at_ms: 1,
+        completed_at_ms: 1,
     };
     p.notify_debug_waiters(&resp, true);
     assert_eq!(rx.try_recv().unwrap(), (resp.clone(), true));
@@ -280,15 +410,16 @@ fn reject_pending_fails_head_slot_and_respects_orphan_baseline() {
 fn dedup_cache_retains_at_least_max_command_ttl() {
     let mut cache = DedupCache::default();
     let resp = CommandResponse {
-        version: 1,
+        version: 2,
         request_id: "r-long".into(),
-        gw_id: "gateway".into(),
-        op: "write_points".into(),
+        gateway_id: "gateway".into(),
+        operation: "write_points".into(),
         status: "ok".into(),
         code: "OK".into(),
         message: String::new(),
         results: vec![],
-        ts: 1,
+        received_at_ms: 1,
+        completed_at_ms: 1,
     };
     let now = 1_000_000u64;
     cache.insert("r-long".into(), resp, now, 1_000);
@@ -301,79 +432,6 @@ fn dedup_cache_retains_at_least_max_command_ttl() {
     assert!(
         cache.get("r-long", now + MQTT_COMMAND_TTL_MAX_MS).is_none(),
         "超过保底保留期后应过期"
-    );
-}
-
-#[test]
-fn dedup_cache_idempotency_key_replays_or_conflicts() {
-    let mut cache = DedupCache::default();
-    let resp = CommandResponse {
-        version: 1,
-        request_id: "r1".into(),
-        gw_id: "gateway".into(),
-        op: "write_points".into(),
-        status: "ok".into(),
-        code: "OK".into(),
-        message: String::new(),
-        results: vec![],
-        ts: 1,
-    };
-    let now = 1_000_000u64;
-    cache.insert("r1".into(), resp.clone(), now, 1_000);
-    cache.bind_idem("k1".into(), "fp1".into(), "r1");
-    assert_eq!(
-        cache.get_idem("k1", now + 1, "fp1"),
-        Some(Ok(resp)),
-        "同 key 同指纹必须回放首次响应"
-    );
-    assert_eq!(
-        cache.get_idem("k1", now + 1, "fp2"),
-        Some(Err(())),
-        "同 key 不同内容必须判冲突"
-    );
-    assert!(cache.get_idem("k2", now + 1, "fp1").is_none());
-    assert!(
-        cache
-            .get_idem("k1", now + DEDUP_TTL_MS + 1, "fp1")
-            .is_none(),
-        "原请求缓存过期后 key 不再命中"
-    );
-}
-
-#[tokio::test]
-async fn idempotency_key_replays_across_request_ids_and_rejects_conflict() {
-    let exec = Arc::new(FakeExecutor {
-        results: vec![ok_result("p1", 12.5)],
-        calls: std::sync::atomic::AtomicUsize::new(0),
-    });
-    let p = processor(exec.clone());
-    let now = now_ms();
-    let mk = |rid: &str, value: f64| {
-        format!(
-            r#"{{"version":1,"request_id":"{rid}","gw_id":"gateway","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","idempotency_key":"key-1","writes":[{{"id":"p1","value":{value}}}]}}"#
-        )
-        .into_bytes()
-    };
-    let r1 = p.handle(&mk("r-a", 12.5)).await;
-    assert_eq!(r1.status, "ok");
-    let r2 = p.handle(&mk("r-b", 12.5)).await;
-    assert_eq!(r2.status, "ok");
-    assert_eq!(
-        r2.request_id, "r-b",
-        "跨 request_id 回放需回填当前 request_id"
-    );
-    assert_eq!(
-        exec.calls.load(std::sync::atomic::Ordering::Relaxed),
-        1,
-        "同 idempotency_key 同内容不得二次执行写入"
-    );
-    let r3 = p.handle(&mk("r-c", 99.0)).await;
-    assert_eq!(r3.status, "rejected");
-    assert_eq!(r3.code, "IDEMPOTENCY_CONFLICT");
-    assert_eq!(
-        exec.calls.load(std::sync::atomic::Ordering::Relaxed),
-        1,
-        "同 idempotency_key 不同内容不得执行写入"
     );
 }
 
@@ -400,12 +458,12 @@ async fn validation_rejections_cover_all_error_codes() {
     let cases: Vec<(Vec<u8>, &str)> = vec![
         (br#"{"request_id":123}"#.to_vec(), "INVALID_PAYLOAD"),
         (
-            cmd_json("", now, 5000, "alice", r#"[{"id":"p1","value":1}]"#),
+            cmd_json("", now, 5000, "alice", r#"[{"point_id":"p1","value":1}]"#),
             "INVALID_REQUEST_ID",
         ),
         (
             format!(
-                r#"{{"version":1,"request_id":"{}","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"id":"p1","value":1}}]}}"#,
+                r#"{{"version":2,"request_id":"{}","gateway_id":"gateway","operation":"write_points","sent_at_ms":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"point_id":"p1","value":1}}]}}"#,
                 "x".repeat(129)
             )
             .into_bytes(),
@@ -413,27 +471,27 @@ async fn validation_rejections_cover_all_error_codes() {
         ),
         (
             format!(
-                r#"{{"version":1,"request_id":"r-ctl\u0001x","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"id":"p1","value":1}}]}}"#
+                r#"{{"version":2,"request_id":"r-ctl\u0001x","gateway_id":"gateway","operation":"write_points","sent_at_ms":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"point_id":"p1","value":1}}]}}"#
             )
             .into_bytes(),
             "INVALID_REQUEST_ID",
         ),
         (
             format!(
-                r#"{{"version":1,"request_id":"r-op2","op":"read_points","ts":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"id":"p1","value":1}}]}}"#
+                r#"{{"version":2,"request_id":"r-op2","gateway_id":"gateway","operation":"read_points","sent_at_ms":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"point_id":"p1","value":1}}]}}"#
             )
             .into_bytes(),
-            "UNSUPPORTED_OP",
+            "UNSUPPORTED_OPERATION",
         ),
         (
             format!(
-                r#"{{"version":1,"request_id":"r-gw","gw_id":"other-gw","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"id":"p1","value":1}}]}}"#
+                r#"{{"version":2,"request_id":"r-gw","gateway_id":"other-gw","operation":"write_points","sent_at_ms":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"point_id":"p1","value":1}}]}}"#
             )
             .into_bytes(),
-            "GW_MISMATCH",
+            "GATEWAY_ID_MISMATCH",
         ),
         (
-            cmd_json("r-ttl0", now, 0, "alice", r#"[{"id":"p1","value":1}]"#),
+            cmd_json("r-ttl0", now, 0, "alice", r#"[{"point_id":"p1","value":1}]"#),
             "INVALID_TTL",
         ),
         (
@@ -442,24 +500,9 @@ async fn validation_rejections_cover_all_error_codes() {
                 now,
                 MQTT_COMMAND_TTL_MAX_MS + 1,
                 "alice",
-                r#"[{"id":"p1","value":1}]"#,
+                r#"[{"point_id":"p1","value":1}]"#,
             ),
             "INVALID_TTL",
-        ),
-        (
-            format!(
-                r#"{{"version":1,"request_id":"r-ikey-long","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","idempotency_key":"{}","writes":[{{"id":"p1","value":1}}]}}"#,
-                "k".repeat(129)
-            )
-            .into_bytes(),
-            "INVALID_IDEMPOTENCY_KEY",
-        ),
-        (
-            format!(
-                r#"{{"version":1,"request_id":"r-ikey-ctl","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","idempotency_key":"k\n","writes":[{{"id":"p1","value":1}}]}}"#
-            )
-            .into_bytes(),
-            "INVALID_IDEMPOTENCY_KEY",
         ),
         (
             cmd_json(
@@ -467,7 +510,7 @@ async fn validation_rejections_cover_all_error_codes() {
                 now,
                 5000,
                 &"o".repeat(MQTT_COMMAND_OPERATOR_MAX_LEN + 1),
-                r#"[{"id":"p1","value":1}]"#,
+                r#"[{"point_id":"p1","value":1}]"#,
             ),
             "INVALID_OPERATOR",
         ),
@@ -477,12 +520,12 @@ async fn validation_rejections_cover_all_error_codes() {
                 now,
                 5000,
                 "al\\u007fice",
-                r#"[{"id":"p1","value":1}]"#,
+                r#"[{"point_id":"p1","value":1}]"#,
             ),
             "INVALID_OPERATOR",
         ),
         (
-            cmd_json("r-no-op", now, 5000, "", r#"[{"id":"p1","value":1}]"#),
+            cmd_json("r-no-op", now, 5000, "", r#"[{"point_id":"p1","value":1}]"#),
             "OPERATOR_NOT_ALLOWED",
         ),
         (
@@ -490,7 +533,7 @@ async fn validation_rejections_cover_all_error_codes() {
             "INVALID_PAYLOAD",
         ),
         (
-            cmd_json("r-bad-id", now, 5000, "alice", r#"[{"id":" ","value":1}]"#),
+            cmd_json("r-bad-id", now, 5000, "alice", r#"[{"point_id":" ","value":1}]"#),
             "INVALID_POINT_ID",
         ),
         (
@@ -499,7 +542,7 @@ async fn validation_rejections_cover_all_error_codes() {
                 now,
                 5000,
                 "alice",
-                &format!(r#"[{{"id":"{}","value":1}}]"#, "p".repeat(257)),
+                &format!(r#"[{{"point_id":"{}","value":1}}]"#, "p".repeat(257)),
             ),
             "INVALID_POINT_ID",
         ),
@@ -509,7 +552,7 @@ async fn validation_rejections_cover_all_error_codes() {
                 now,
                 5000,
                 "alice",
-                r#"[{"id":"p1","value":1},{"id":"p1","value":2}]"#,
+                r#"[{"point_id":"p1","value":1},{"point_id":"p1","value":2}]"#,
             ),
             "DUPLICATE_POINT",
         ),
@@ -531,19 +574,19 @@ async fn validation_rejections_cover_all_error_codes() {
             now,
             5000,
             "alice",
-            r#"[{"id":"p1","value":1}]"#,
+            r#"[{"point_id":"p1","value":1}]"#,
         ))
         .await;
     assert_eq!(r.code, "EXECUTOR_UNAVAILABLE");
 }
 
 #[tokio::test]
-async fn executor_error_maps_to_failed_without_idempotency_binding() {
+async fn executor_error_maps_to_failed() {
     let p = CommandProcessor::new(cfg_with_command(), Arc::new(Metrics::new()));
     p.set_executor(Some(Arc::new(ErrExecutor)));
     let now = now_ms();
     let payload = format!(
-        r#"{{"version":1,"request_id":"r-err","gw_id":"gateway","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","idempotency_key":"k-err","writes":[{{"id":"p1","value":1}}]}}"#
+        r#"{{"version":2,"request_id":"r-err","gateway_id":"gateway","operation":"write_points","sent_at_ms":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"point_id":"p1","value":1}}]}}"#
     )
     .into_bytes();
     let r = p.handle(&payload).await;
@@ -556,7 +599,7 @@ async fn executor_error_maps_to_failed_without_idempotency_binding() {
             now,
             5000,
             "alice",
-            r#"[{"id":"p1","value":1}]"#,
+            r#"[{"point_id":"p1","value":1}]"#,
         ))
         .await;
     assert_eq!(r2.code, "EXECUTOR_ERROR");
@@ -569,7 +612,7 @@ async fn omitted_optional_fields_use_defaults() {
         calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let p = processor(exec);
-    let payload = r#"{"version":1,"request_id":"r-min","op":"write_points","operator":"alice","writes":[{"id":"p1","value":1}]}"#;
+    let payload = r#"{"version":2,"request_id":"r-min","gateway_id":"gateway","operation":"write_points","operator":"alice","writes":[{"point_id":"p1","value":1}]}"#;
     let r = p.handle(payload.as_bytes()).await;
     assert_eq!(r.status, "ok", "{}", r.message);
     assert_eq!(r.request_id, "r-min");
@@ -603,11 +646,17 @@ fn build_write_response_covers_failed_uncertain_and_reject_messages() {
         &writes,
         vec![uncertain, failed],
         1,
+        2,
     );
     assert_eq!(r.status, "failed");
     assert_eq!(r.code, "WRITE_UNCERTAIN");
-    assert_eq!(r.results[0].id, "p1", "空 point_id 应回退 writes 对应 id");
+    assert_eq!(
+        r.results[0].point_id, "p1",
+        "空 point_id 应回退 writes 对应 id"
+    );
     assert_eq!(r.results[0].outcome, "uncertain");
+    assert!(!r.results[0].retryable, "结果未知禁止自动重试");
+    assert!(r.results[1].retryable, "下发后明确失败可自动重试");
     assert!(r.results[0]
         .message
         .as_deref()
@@ -628,42 +677,42 @@ fn build_write_response_covers_failed_uncertain_and_reject_messages() {
         &writes[..1],
         vec![failed_only],
         2,
+        3,
     );
     assert_eq!(r.status, "failed");
     assert_eq!(r.code, "WRITE_FAILED");
     assert_eq!(r.results[0].message.as_deref(), Some("io error"));
+    assert!(r.results[0].retryable, "下发后明确失败可自动重试");
 }
 
 #[test]
-fn dedup_cache_capacity_eviction_cleans_idempotency_index() {
+fn dedup_cache_capacity_eviction() {
     let mut cache = DedupCache::default();
     let mk = |rid: &str| CommandResponse {
-        version: 1,
+        version: 2,
         request_id: rid.into(),
-        gw_id: "gateway".into(),
-        op: "write_points".into(),
+        gateway_id: "gateway".into(),
+        operation: "write_points".into(),
         status: "ok".into(),
         code: "OK".into(),
         message: String::new(),
         results: vec![],
-        ts: 1,
+        received_at_ms: 1,
+        completed_at_ms: 1,
     };
     let now = 1_000_000u64;
     for i in 0..DEDUP_MAX_ENTRIES {
         let rid = format!("r-{i}");
         cache.insert(rid.clone(), mk(&rid), now, 1_000);
-        if i == 0 {
-            cache.bind_idem("k-old".into(), "fp".into(), &rid);
-        }
     }
     assert_eq!(cache.map.len(), DEDUP_MAX_ENTRIES);
-    // 更新其它已存在 request_id 不应扩容淘汰，也不应误清 r-0 的幂等索引
+    // 更新已存在 request_id 不应扩容淘汰最旧条目
     cache.insert("r-1".into(), mk("r-1"), now + 1, 1_000);
-    assert!(cache.get_idem("k-old", now + 1, "fp").is_some());
-    // 新增条目触发容量淘汰最旧 r-0，同时清理其幂等索引
+    assert!(cache.get("r-0", now + 1).is_some());
+    // 新增条目触发容量淘汰最旧 r-0
     cache.insert("r-new".into(), mk("r-new"), now + 1, 1_000);
     assert!(cache.map.len() <= DEDUP_MAX_ENTRIES);
-    assert!(cache.get_idem("k-old", now + 1, "fp").is_none());
+    assert!(cache.get("r-0", now + 1).is_none());
     assert!(cache.get("r-new", now + 1).is_some());
 }
 
@@ -717,7 +766,7 @@ async fn mqtt_client_command_accessors_and_side_channel_errors() {
             now_ms(),
             5000,
             "alice",
-            r#"[{"id":"p1","value":1}]"#,
+            r#"[{"point_id":"p1","value":1}]"#,
         ))
         .await;
     assert_eq!(r.status, "ok");
@@ -821,7 +870,7 @@ async fn broker_loopback_prechecks_and_publish_failure() {
         now_ms(),
         5000,
         "alice",
-        r#"[{"id":"p1","value":1}]"#,
+        r#"[{"point_id":"p1","value":1}]"#,
     );
     assert!(disabled
         .broker_loopback_command(&payload)
@@ -865,7 +914,7 @@ async fn broker_loopback_prechecks_and_publish_failure() {
         .unwrap_err()
         .contains("不是合法 JSON"));
     assert!(client
-        .broker_loopback_command(br#"{"version":1}"#)
+        .broker_loopback_command(br#"{"version":2}"#)
         .await
         .unwrap_err()
         .contains("缺少 request_id"));
@@ -878,7 +927,7 @@ async fn broker_loopback_prechecks_and_publish_failure() {
         now_ms(),
         5000,
         "alice",
-        r#"[{"id":"p1","value":1}]"#,
+        r#"[{"point_id":"p1","value":1}]"#,
     );
     assert!(client
         .broker_loopback_command(&dup)
@@ -892,7 +941,7 @@ async fn broker_loopback_prechecks_and_publish_failure() {
         now_ms(),
         5000,
         "alice",
-        r#"[{"id":"p1","value":1}]"#,
+        r#"[{"point_id":"p1","value":1}]"#,
     );
     assert!(client
         .broker_loopback_command(&fail)
@@ -913,15 +962,16 @@ async fn broker_loopback_waiter_outcomes() {
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let client = Arc::new(client);
     let mk_resp = |rid: &str| CommandResponse {
-        version: 1,
+        version: 2,
         request_id: rid.into(),
-        gw_id: "gateway".into(),
-        op: "write_points".into(),
+        gateway_id: "gateway".into(),
+        operation: "write_points".into(),
         status: "ok".into(),
         code: "OK".into(),
         message: "done".into(),
         results: vec![],
-        ts: 1,
+        received_at_ms: 1,
+        completed_at_ms: 1,
     };
 
     let ok_payload = cmd_json(
@@ -929,7 +979,7 @@ async fn broker_loopback_waiter_outcomes() {
         now_ms(),
         5000,
         "alice",
-        r#"[{"id":"p1","value":1}]"#,
+        r#"[{"point_id":"p1","value":1}]"#,
     );
     let c = client.clone();
     let task = tokio::spawn(async move { c.broker_loopback_command(&ok_payload).await });
@@ -943,7 +993,7 @@ async fn broker_loopback_waiter_outcomes() {
         now_ms(),
         5000,
         "alice",
-        r#"[{"id":"p1","value":1}]"#,
+        r#"[{"point_id":"p1","value":1}]"#,
     );
     let c = client.clone();
     let task = tokio::spawn(async move { c.broker_loopback_command(&fail_payload).await });
@@ -962,7 +1012,7 @@ async fn broker_loopback_waiter_outcomes() {
         now_ms(),
         5000,
         "alice",
-        r#"[{"id":"p1","value":1}]"#,
+        r#"[{"point_id":"p1","value":1}]"#,
     );
     let c = client.clone();
     let task = tokio::spawn(async move { c.broker_loopback_command(&cancel_payload).await });
@@ -1004,15 +1054,16 @@ async fn command_worker_loop_processes_and_publishes_response() {
 fn dedup_cache_expired_reinsert_does_not_evict_fresh_entry() {
     let mut cache = DedupCache::default();
     let mk = |rid: &str, ts: u64| CommandResponse {
-        version: 1,
+        version: 2,
         request_id: rid.into(),
-        gw_id: "gateway".into(),
-        op: "write_points".into(),
+        gateway_id: "gateway".into(),
+        operation: "write_points".into(),
         status: "ok".into(),
         code: "OK".into(),
         message: String::new(),
         results: vec![],
-        ts,
+        received_at_ms: ts,
+        completed_at_ms: ts,
     };
     let now = 1_000_000u64;
     cache.insert("r1".into(), mk("r1", 1), now, 1_000);

@@ -44,43 +44,73 @@ fn default_schema_matches_frontend_preview() {
     let reports = v.as_array().expect("top-level report array");
     assert_eq!(reports.len(), 1);
     let r = &reports[0];
-    assert_eq!(r["gwId"], "gw_test");
-    assert_eq!(r["devId"], "dev1");
-    assert_eq!(r["devName"], "一号电表");
-    assert_eq!(r["msgType"], "data");
+    assert_eq!(r["version"], 2);
+    assert_eq!(r["gateway_id"], "gw_test");
+    assert_eq!(r["device_id"], "dev1");
+    assert_eq!(r["device_name"], "一号电表");
+    assert_eq!(r["msg_type"], "data");
     assert_eq!(r["seq"], 1);
     assert_eq!(r["latest"], true);
-    assert!(r["sendTsMs"].as_i64().unwrap() > 0);
-    assert!(r["sendTs"].as_str().unwrap().contains('T'));
+    assert!(r["sent_at_ms"].as_i64().unwrap() > 0);
+    assert!(r.get("sent_at_iso").is_none(), "可读 ISO 时间默认关闭");
+    assert!(r.get("sendTs").is_none());
 
     let points = r["points"].as_array().unwrap();
     assert_eq!(points.len(), 3, "P00 设备状态 + 两条采集测点");
     let p00 = &points[0];
-    assert_eq!(p00["pointId"], "P00");
-    assert_eq!(p00["pointName"], "设备状态");
-    assert_eq!(p00["pointValue"], 1.0);
-    assert_eq!(p00["pointStatus"], 1);
-    assert_eq!(p00["unit"], "");
-    assert_eq!(p00["quality"], "GOOD");
-    assert!(p00.get("qualityReason").is_none());
-    assert_eq!(p00["sampleTsMs"], r["sendTsMs"]);
+    assert_eq!(p00["point_id"], "P00");
+    assert_eq!(p00["point_name"], "设备状态");
+    assert_eq!(p00["point_value"], 1.0);
+    assert_eq!(p00["point_status"], 1);
+    assert!(p00.get("unit").is_none(), "P00 不输出空单位");
+    assert_eq!(p00["quality"], "good");
+    assert!(p00.get("quality_reason").is_none());
+    assert_eq!(p00["sampled_at_ms"], r["sent_at_ms"]);
     let p1 = &points[1];
-    assert_eq!(p1["pointId"], "p1");
-    assert_eq!(p1["pointName"], "有功功率");
-    assert_eq!(p1["pointValue"], 12.5);
-    assert_eq!(p1["pointStatus"], 1);
+    assert_eq!(p1["point_id"], "p1");
+    assert_eq!(p1["point_name"], "有功功率");
+    assert_eq!(p1["point_value"], 12.5);
+    assert_eq!(p1["point_status"], 1);
     assert_eq!(p1["unit"], "kW");
-    assert_eq!(p1["quality"], "GOOD");
-    assert!(p1.get("qualityReason").is_none(), "空原因码不输出");
-    assert_eq!(p1["sampleTsMs"], 1_700_000_000_123_i64);
-    assert!(p1["sampleTs"].is_string());
+    assert_eq!(p1["quality"], "good");
+    assert!(p1.get("quality_reason").is_none(), "空原因码不输出");
+    assert_eq!(p1["sampled_at_ms"], 1_700_000_000_123_i64);
+    assert!(p1.get("sampled_at_iso").is_none(), "可读 ISO 时间默认关闭");
 
     // BAD：pointValue 置 null，状态码 0，原因码随质量输出
     let p2 = &points[2];
-    assert!(p2["pointValue"].is_null());
-    assert_eq!(p2["pointStatus"], 0);
-    assert_eq!(p2["quality"], "BAD");
-    assert_eq!(p2["qualityReason"], "collect_failed:TIMEOUT");
+    assert!(p2["point_value"].is_null());
+    assert_eq!(p2["point_status"], 0);
+    assert_eq!(p2["quality"], "bad");
+    assert_eq!(p2["quality_reason"], "collect_failed:TIMEOUT");
+    assert!(
+        p2.get("point_name").is_none(),
+        "未配置名称时省略，不重复输出 pointId"
+    );
+    assert!(p2.get("unit").is_none(), "未配置单位时省略，不输出空串");
+}
+
+#[test]
+fn stamp_gateway_id_rewrites_only_target_field() {
+    let src = serde_json::json!({
+        "version": 2,
+        "msg_type": "point_alarm",
+        "gateway_id": "old-gw",
+        "event": "trigger"
+    });
+    let out = stamp_gateway_id(serde_json::to_vec(&src).unwrap(), "webhook-gw");
+    let v: serde_json::Value = serde_json::from_slice(&out).expect("合法 JSON");
+    assert_eq!(v["gateway_id"], "webhook-gw");
+    assert_eq!(v["msg_type"], "point_alarm");
+    assert_eq!(v["event"], "trigger");
+
+    // 已是目标标识时原样返回，避免无谓重排
+    assert_eq!(stamp_gateway_id(out.clone(), "webhook-gw"), out);
+    // 非法 JSON 原样返回
+    assert_eq!(
+        stamp_gateway_id(b"not-json".to_vec(), "webhook-gw"),
+        b"not-json".to_vec()
+    );
 }
 
 #[test]
@@ -100,67 +130,72 @@ fn optional_fields_are_omitted_when_unchecked_but_required_fields_remain() {
     let r = &v[0];
 
     // 顶层可选字段全部省略
-    assert!(r.get("devName").is_none());
+    assert!(r.get("device_name").is_none());
     assert!(r.get("latest").is_none());
-    assert!(r.get("sendTs").is_none());
+    assert!(r.get("sent_at_iso").is_none());
     // 顶层必需字段保留
-    assert_eq!(r["gwId"], "gw_test");
-    assert_eq!(r["devId"], "dev1");
-    assert_eq!(r["msgType"], "data");
+    assert_eq!(r["version"], 2);
+    assert_eq!(r["gateway_id"], "gw_test");
+    assert_eq!(r["device_id"], "dev1");
+    assert_eq!(r["msg_type"], "data");
     assert_eq!(r["seq"], 1);
-    assert!(r["sendTsMs"].as_i64().is_some());
+    assert!(r["sent_at_ms"].as_i64().is_some());
 
     let p00 = &r["points"][0];
-    assert_eq!(p00["pointId"], "P00");
-    assert_eq!(p00["pointValue"], 1.0);
-    assert_eq!(p00["pointStatus"], 1);
-    assert!(p00.get("pointName").is_none());
+    assert_eq!(p00["point_id"], "P00");
+    assert_eq!(p00["point_value"], 1.0);
+    assert_eq!(p00["point_status"], 1);
+    assert!(p00.get("point_name").is_none());
     assert!(p00.get("unit").is_none());
     assert!(p00.get("quality").is_none());
-    assert!(p00.get("sampleTs").is_none());
+    assert!(p00.get("sampled_at_iso").is_none());
     let p = &r["points"][1];
-    assert!(p.get("pointName").is_none());
+    assert!(p.get("point_name").is_none());
     assert!(p.get("unit").is_none());
     assert!(p.get("quality").is_none());
-    assert!(p.get("qualityReason").is_none());
-    assert!(p.get("sampleTs").is_none());
+    assert!(p.get("quality_reason").is_none());
+    assert!(p.get("sampled_at_iso").is_none());
     // 测点必需字段保留
-    assert_eq!(p["pointId"], "p1");
-    assert_eq!(p["pointValue"], 1.5);
-    assert_eq!(p["pointStatus"], 1);
-    assert_eq!(p["sampleTsMs"], 1_700_000_000_123_i64);
+    assert_eq!(p["point_id"], "p1");
+    assert_eq!(p["point_value"], 1.5);
+    assert_eq!(p["point_status"], 1);
+    assert_eq!(p["sampled_at_ms"], 1_700_000_000_123_i64);
 }
 
 #[test]
 fn toggling_single_optional_field_only_affects_that_field() {
-    // 仅取消 unit：unit 消失，其余可选字段仍在
+    // 可读 ISO 时间默认关闭，显式开启后验证各自独立开关
     let mut meta = meta_with_lookups();
+    meta.opt_fields.send_ts = true;
+    meta.opt_fields.sample_ts = true;
     meta.opt_fields.unit = false;
     let items = [input("dev1", "p1", 2.0, "good", "")];
     let v = build(&items, &meta);
     let r = &v[0];
-    assert!(r.get("devName").is_some());
+    assert!(r.get("device_name").is_some());
     assert!(r.get("latest").is_some());
-    assert!(r.get("sendTs").is_some());
+    assert!(r.get("sent_at_iso").is_some());
     let p = &r["points"][1];
     assert!(p.get("unit").is_none());
-    assert_eq!(p["pointName"], "有功功率");
-    assert_eq!(p["quality"], "GOOD");
-    assert!(p["sampleTs"].is_string());
+    assert_eq!(p["point_name"], "有功功率");
+    assert_eq!(p["quality"], "good");
+    assert!(p["sampled_at_iso"].is_string());
 
-    // 仅取消 sendTs：只省略 sendTs，sampleTs 仍按自己的开关输出
+    // 仅取消 sendTs：只省略 sent_at_iso，sampled_at_iso 仍按自己的开关输出
     let mut meta = meta_with_lookups();
     meta.opt_fields.send_ts = false;
+    meta.opt_fields.sample_ts = true;
     let v = build(&items, &meta);
-    assert!(v[0].get("sendTs").is_none());
-    assert!(v[0]["points"][1]["sampleTs"].is_string());
+    assert!(v[0].get("sent_at_iso").is_none());
+    assert!(v[0]["points"][1]["sampled_at_iso"].is_string());
 
-    // 仅取消 sampleTs：只省略 sampleTs，sendTs 仍输出
+    // 仅取消 sampleTs：只省略 sampled_at_iso，sent_at_iso 仍输出
     let mut meta = meta_with_lookups();
+    meta.opt_fields.send_ts = true;
     meta.opt_fields.sample_ts = false;
     let v = build(&items, &meta);
-    assert!(v[0]["sendTs"].is_string());
-    assert!(v[0]["points"][0].get("sampleTs").is_none());
+    assert!(v[0]["sent_at_iso"].is_string());
+    assert!(v[0]["points"][0].get("sampled_at_iso").is_none());
 }
 
 #[test]
@@ -176,16 +211,16 @@ fn groups_by_device_and_increments_seq_per_report() {
     let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let reports = v.as_array().unwrap();
     assert_eq!(reports.len(), 2);
-    assert_eq!(reports[0]["devId"], "dev1");
+    assert_eq!(reports[0]["device_id"], "dev1");
     assert_eq!(reports[0]["points"].as_array().unwrap().len(), 3);
-    assert_eq!(reports[1]["devId"], "dev2");
+    assert_eq!(reports[1]["device_id"], "dev2");
     assert_eq!(reports[1]["points"].as_array().unwrap().len(), 2);
     assert_eq!(reports[0]["seq"], 1);
     assert_eq!(reports[1]["seq"], 2);
-    // 未知设备名回退 devId；UNCERTAIN 映射为状态 2
-    assert_eq!(reports[1]["devName"], "dev2");
-    assert_eq!(reports[1]["points"][0]["pointId"], "P00");
-    assert_eq!(reports[1]["points"][1]["pointStatus"], 2);
+    // 未配置设备名时省略，不重复输出 devId；UNCERTAIN 映射为状态 2
+    assert!(reports[1].get("device_name").is_none());
+    assert_eq!(reports[1]["points"][0]["point_id"], "P00");
+    assert_eq!(reports[1]["points"][1]["point_status"], 2);
 }
 
 #[test]
@@ -193,7 +228,7 @@ fn empty_gateway_id_falls_back_to_default() {
     let meta = PayloadMeta::new("  ", PayloadOptFields::default());
     let items = [input("dev1", "p1", 1.0, "good", "")];
     let v = build(&items, &meta);
-    assert_eq!(v[0]["gwId"], DEFAULT_GATEWAY_ID);
+    assert_eq!(v[0]["gateway_id"], DEFAULT_GATEWAY_ID);
 }
 
 #[test]
@@ -202,8 +237,8 @@ fn value_text_is_kept_when_present() {
     let mut item = input("dev1", "p1", 1.0, "good", "");
     item.value_text = Some("运行".into());
     let v = build(&[item], &meta);
-    assert_eq!(v[0]["points"][1]["valueText"], "运行");
-    assert!(v[0]["points"][1].get("value_text").is_none());
+    assert_eq!(v[0]["points"][1]["value_text"], "运行");
+    assert!(v[0]["points"][1].get("valueText").is_none());
 }
 
 #[test]
@@ -213,7 +248,7 @@ fn existing_p00_point_is_not_duplicated() {
     let v = build(&items, &meta);
     let points = v[0]["points"].as_array().unwrap();
     assert_eq!(points.len(), 1, "输入已有 P00 时不得再合成一条");
-    assert_eq!(points[0]["pointValue"], 0.0);
+    assert_eq!(points[0]["point_value"], 0.0);
 }
 
 #[test]
@@ -280,10 +315,10 @@ fn p00_reports_offline_when_all_points_bad() {
     ];
     let v = build(&items, &meta);
     let p00 = &v[0]["points"][0];
-    assert_eq!(p00["pointId"], "P00");
-    assert_eq!(p00["pointValue"], 0.0, "全 Bad 设备 P00 必须为 0（离线）");
-    assert_eq!(p00["pointStatus"], 0, "离线状态码为 0");
-    assert_eq!(p00["quality"], "BAD");
+    assert_eq!(p00["point_id"], "P00");
+    assert_eq!(p00["point_value"], 0.0, "全 Bad 设备 P00 必须为 0（离线）");
+    assert_eq!(p00["point_status"], 0, "离线状态码为 0");
+    assert_eq!(p00["quality"], "bad");
 }
 
 /// 只有 Uncertain 点时设备仍在线，P00 值保持 1，状态/质量为存疑。
@@ -296,9 +331,9 @@ fn p00_reports_uncertain_when_only_uncertain_points() {
     ];
     let v = build(&items, &meta);
     let p00 = &v[0]["points"][0];
-    assert_eq!(p00["pointValue"], 1.0, "存疑点说明设备仍在线");
-    assert_eq!(p00["pointStatus"], 2);
-    assert_eq!(p00["quality"], "UNCERTAIN");
+    assert_eq!(p00["point_value"], 1.0, "存疑点说明设备仍在线");
+    assert_eq!(p00["point_status"], 2);
+    assert_eq!(p00["quality"], "uncertain");
 }
 
 /// 混合 Good/Bad 时以 Good 为准：设备在线。
@@ -311,7 +346,7 @@ fn p00_reports_online_when_any_point_good() {
     ];
     let v = build(&items, &meta);
     let p00 = &v[0]["points"][0];
-    assert_eq!(p00["pointValue"], 1.0);
-    assert_eq!(p00["pointStatus"], 1);
-    assert_eq!(p00["quality"], "GOOD");
+    assert_eq!(p00["point_value"], 1.0);
+    assert_eq!(p00["point_status"], 1);
+    assert_eq!(p00["quality"], "good");
 }

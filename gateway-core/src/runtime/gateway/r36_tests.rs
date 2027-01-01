@@ -350,6 +350,7 @@ async fn failed_serial_reload_must_not_apply_new_alarm_topic() {
         Vec::new(),
         None,
         "factory/data",
+        "gateway",
     ));
     let gw = gateway_runtime_with_serial_mgr_and_alarm_for_test(
         SerialManager::with_opener(opener),

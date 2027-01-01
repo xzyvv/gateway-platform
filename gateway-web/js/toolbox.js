@@ -15,7 +15,7 @@ const TB_LIVE_TOOLS = [
   {id:'capture', name:'抓包',              desc:'查看实时总线帧快照与抓包缓存管理', hint:'读取真实总线帧快照，可设置条数上限、刷新或清空缓存', icon:'i-file', live:true},
   {id:'sim',     name:'从站模拟器',        desc:'启动 Modbus TCP 从站模拟器，在线改寄存器值供外部主站读取', hint:'仅 Modbus TCP（MBAP），默认只监听 127.0.0.1；寄存器为内存态，进程重启恢复默认', icon:'i-device', live:true},
   {id:'iec104',  name:'IEC104 IOA 读取',   desc:'未建点位也可按 IOA 直接总召唤读取从站实时值', hint:'给总线 + IOA 列表直接总召唤，返回命中值与全站快照；采集中的总线会复用采集器或提示先暂停', icon:'i-activity', live:true},
-  {id:'mqttcmd', name:'MQTT 反控调试',     desc:'本地注入写指令，验证 MQTT 反控契约、TTL/去重与统一写链路', hint:'仅列 writable=true 点位；自动生成 request_id / idempotency_key，可同 request_id 重发验证幂等；真实反控需 Broker ACL 放行', icon:'i-upload', live:true}
+  {id:'mqttcmd', name:'MQTT 反控调试',     desc:'本地注入写指令，验证 MQTT 反控契约、TTL/去重与统一写链路', hint:'仅列 writable=true 点位；自动生成 request_id，可同 request_id 重发验证幂等；真实反控需 Broker ACL 放行', icon:'i-upload', live:true}
 ];
 const TB_ORDER = ['detect','pktsend','parse','capture','sim','iec104','mqttcmd','aux'];
 const tbTools = [...TB_LOCAL_TOOLS, ...(typeof GwApi !== 'undefined' && GwApi.mode === 'live' ? TB_LIVE_TOOLS : [])]

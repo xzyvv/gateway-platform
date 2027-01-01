@@ -495,12 +495,12 @@ def main() -> int:
         for rep in reports:
             if not isinstance(rep, dict):
                 continue
-            dev = rep.get("devId", "")
+            dev = rep.get("device_id", "")
             for p in rep.get("points") or []:
-                pid = p.get("pointId")
+                pid = p.get("point_id")
                 if not pid or pid == "P00":
                     continue
-                ts = p.get("sampleTsMs")
+                ts = p.get("sampled_at_ms")
                 if ts is None:
                     continue
                 key = (pid, int(ts))

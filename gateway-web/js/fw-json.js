@@ -1,27 +1,37 @@
 /* ---------- 转发配置 · MQTT JSON 示例与字段口径 ----------
-   约定：按设备批量上报，顶层是设备报文数组；每个测点一条记录，把「测点值」与「采集状态」合并在一起：
-     pointId      测点 ID（每条设备报文固定首条为 P00 设备在线状态点，其余取工作台测点 ID）
-     pointValue   测点值（P00 为 1 在线；本批有数据上报即在线，离线由设备离线/遗嘱机制体现）
-     pointStatus  采集状态 1 成功 / 2 存疑 / 0 失败（P00 恒 1，设备状态自身无采集失败概念）
-     unit         单位（P00 为空串）
-     quality      质量戳（可选），非 GOOD 时不更新平台当前值
-     qualityReason 原因码（可选，仅随 quality 且非空时输出，口径为「场景:稳定码」如 collect_failed:TIMEOUT）
-     valueText    测点带文本标签时才出现的扩展字段（历史兼容，不受勾选控制，与历史查询文本标签同源）
+   约定：按设备批量上报，顶层是设备报文数组；每个测点一条记录，字段统一 snake_case：
+     version      协议版本（固定 2）
+     gateway_id   网关标识
+     device_id    设备 ID
+     msg_type     报文类型（固定 data）
+     seq          设备报文序号（单调递增）
+     sent_at_ms   构建时刻（UTC 毫秒，必需）
+     sent_at_iso  可读发送时间（可选，默认关闭）
+     point_id     测点 ID（每条设备报文固定首条为 P00 设备在线状态点，其余取工作台测点 ID）
+     point_value  测点值（P00 为 1 在线；本批有数据上报即在线，离线由设备离线/遗嘱机制体现）
+     point_status 采集状态 1 成功 / 2 存疑 / 0 失败（P00 按本批质量三态取值）
+     unit         单位（可选；未配置或为空时省略，P00 不输出）
+     quality      质量戳（可选，小写 good/uncertain/bad），非 good 时不更新平台当前值
+     quality_reason 原因码（可选，仅随 quality 且非空时输出，口径为「场景:稳定码」如 collect_failed:TIMEOUT）
+     sampled_at_ms 采样时刻（UTC 毫秒，必需）
+     sampled_at_iso 可读采集时间（可选，默认关闭）
+     value_text   测点带文本标签时才出现的扩展字段（历史兼容，不受勾选控制，与历史查询文本标签同源）
    不再单独发 Pxx_S 状态点，也没有 pointType / refPoint / statusText / reason。
    latest 布尔 + seq 递增区分「实时值 / 补传」：实时批次 latest=true，outbox 重放补传置为 false。
    示例用当前设备与测点实时拼出，只说明字段口径，不代表真实发送内容。
 
    字段分必需 / 可选两类：
-   必需 pointId / pointValue / pointStatus / sampleTsMs —— 始终输出，界面锁定不可取消；
-   可选 devName / unit / latest（顶层）、pointName / sampleTs / sendTs / quality（测点 / 顶层） —— 用户勾选决定是否输出，
+   必需 version / gateway_id / device_id / msg_type / seq / sent_at_ms 与测点 point_id / point_value / point_status / sampled_at_ms
+   —— 始终输出，界面锁定不可取消；
+   可选 device_name / latest（顶层）、point_name / unit / quality（测点 / 顶层）以及可读 ISO 时间
+   sent_at_iso / sampled_at_iso（默认关闭） —— 用户勾选决定是否输出；
+   勾选后值为空、或 device_name/point_name 与对应 ID 相同时省略，避免重复/空串噪声；
    勾选状态按当前目标、当前协议存 opts[proto].optFields（MQTT / Webhook 各自独立），随配置一起保存 / 导入导出。
-   unit 与 latest 平台侧都可不依赖（平台能按 pointId 查到单位、按 seq 判定先后），省略后报文更小；
-   sampleTsMs（毫秒时间戳）与 sendTsMs 是必需项恒输出；sampleTs（可读采集时间）、sendTs（可读发送时间）
-   各自单独受勾选控制，不与毫秒值绑定；quality 取消后整条 point 不再带质量戳。 */
-/* 字段分类的唯一来源：界面标签、示例构造、默认值都引用这里 */
-const FW_JSON_REQUIRED = ['pointId', 'pointValue', 'pointStatus', 'sampleTsMs'];
+   quality 取消后整条 point 不再带质量戳。 */
+/* 字段分类的唯一来源：界面标签、示例构造、默认值都引用这里（内部配置键保持原样以兼容已保存配置） */
+const FW_JSON_REQUIRED = ['point_id', 'point_value', 'point_status', 'sampled_at_ms'];
 const FW_JSON_OPTIONAL = ['devName', 'latest', 'sendTs', 'pointName', 'unit', 'sampleTs', 'quality'];
-const FW_JSON_OPT_DEFAULT = {devName:true, latest:true, sendTs:true, pointName:true, unit:true, sampleTs:true, quality:true};
+const FW_JSON_OPT_DEFAULT = {devName:true, latest:true, sendTs:false, pointName:true, unit:true, sampleTs:false, quality:true};
 const FW_JSON_OPT_IDS = {
   devName:'fwJfDevName', latest:'fwJfLatest', sendTs:'fwJfSendTs',
   pointName:'fwJfPointName', unit:'fwJfUnit', sampleTs:'fwJfSampleTs', quality:'fwJfQuality'
@@ -47,7 +57,7 @@ function fwPointStatus(q){
   return k in FW_POINT_STATUS ? FW_POINT_STATUS[k] : 0;
 }
 /* 读取目标保存的可选字段开关：数据格式按协议各存一套（MQTT 与 Webhook 共用勾选区但互不覆盖），
-   旧配置缺 optFields 时回落「全开」，保持原行为 */
+   旧配置缺 optFields 时回落默认值（可读 ISO 时间默认关闭，其余开启） */
 function fwOptFields(t, proto){
   const p = proto || (typeof fwProtoNow !== 'undefined' && fwProtoNow) || (t && t.proto) || 'MQTT';
   const o = t && t.opts && t.opts[p];
@@ -66,7 +76,7 @@ function fwJsonOptsFromDom(){
   const opt = {};
   FW_JSON_OPTIONAL.forEach(k => {
     const el = $('#' + FW_JSON_OPT_IDS[k]);
-    opt[k] = el ? !!el.checked : true;
+    opt[k] = el ? !!el.checked : FW_JSON_OPT_DEFAULT[k] !== false;
   });
   return opt;
 }
@@ -122,8 +132,8 @@ function fwFmtPayloads(opt){
   /* 设备 ID 取工作台「设置设备参数」里的配置，未填时按从站地址兜底编号 */
   const devId = String(meta.devId || '').trim() || 'D' + devNo.padStart(3, '0');
   const sendMs = Date.now(), sampleMs = sendMs - 264;
-  /* sampleTsMs（毫秒）必需恒输出；sampleTs（可读）按勾选单独省略，两者不再绑定 */
-  const sampleFields = {sampleTsMs: sampleMs, ...(inc.sampleTs ? {sampleTs: fwIso(sampleMs)} : {})};
+  /* sampled_at_ms（毫秒）必需恒输出；sampled_at_iso（可读）按勾选单独省略 */
+  const sampleFields = {sampled_at_ms: sampleMs, ...(inc.sampleTs ? {sampled_at_iso: fwIso(sampleMs)} : {})};
   /* 示例取前两个可读测点（只写测点没有采集值，不进报文）；若都是 GOOD，
      则替换第二个为质量戳非 GOOD 的测点，把 pointStatus=2 / 0 的情况也展示出来 */
   const all = (devicePoints[devKey] || [])
@@ -145,42 +155,45 @@ function fwFmtPayloads(opt){
   const p00Status = hasGood ? 1 : (hasUncertain ? 2 : 0);
   const p00Quality = hasGood ? 'GOOD' : (hasUncertain ? 'UNCERTAIN' : 'BAD');
   const deviceStatus = {
-    pointId: 'P00',
-    ...(inc.pointName ? {pointName:'设备状态'} : {}),
-    pointValue: p00Status > 0 ? 1 : 0,
-    pointStatus: p00Status,
-    ...(inc.unit ? {unit: ''} : {}),
-    ...(inc.quality ? {quality: p00Quality} : {}),
+    point_id: 'P00',
+    ...(inc.pointName ? {point_name:'设备状态'} : {}),
+    point_value: p00Status > 0 ? 1 : 0,
+    point_status: p00Status,
+    ...(inc.quality ? {quality: p00Quality.toLowerCase()} : {}),
     ...sampleFields
   };
   const points = [deviceStatus];
   sel.forEach(x => {
-    /* 与 P00 共用 selQuality：离线设备的所有测点同样按 BAD 输出，避免 P00 离线而测点仍在线 GOOD */
+    /* 与 P00 共用 selQuality：离线设备的所有测点同样按 bad 输出，避免 P00 离线而测点仍在线 good */
     const p = x.p, num = Number(p.val), q = selQuality(x);
     const qr = inc.quality ? fwQualityReason(p, q) : '';
-    /* 测点值与采集状态合并为一条：pointValue = 工程量，pointStatus 三态见 fwPointStatus；
-       BAD 表示根本没采到值，pointValue 输出 null，不拿旧值或 0 冒充真实采集值 */
+    const pname = String(p.name || '').trim();
+    const punit = String(p.unit || '').trim();
+    /* 测点值与采集状态合并为一条：point_value = 工程量，point_status 三态见 fwPointStatus；
+       bad 表示根本没采到值，point_value 输出 null，不拿旧值或 0 冒充真实采集值 */
     points.push({
-      pointId: x.id,
-      ...(inc.pointName ? {pointName: p.name} : {}),
+      point_id: x.id,
+      ...(inc.pointName && pname && pname !== x.id ? {point_name: pname} : {}),
       /* 组合量（虚拟点位）没有单寄存器原始值，示例里直接给工程量 */
-      pointValue: q === 'BAD' ? null : (p.virt ? 359.386 : (isFinite(num) && p.val !== '' ? num : null)),
-      pointStatus: fwPointStatus(q),
-      ...(inc.unit ? {unit: p.unit} : {}),
-      /* 质量原因码：与 quality 同进同出；GOOD / 空原因时不输出，与后端一致 */
-      ...(inc.quality ? {quality: q, ...(qr ? {qualityReason: qr} : {})} : {}),
+      point_value: q === 'BAD' ? null : (p.virt ? 359.386 : (isFinite(num) && p.val !== '' ? num : null)),
+      point_status: fwPointStatus(q),
+      ...(inc.unit && punit ? {unit: punit} : {}),
+      /* 质量原因码：与 quality 同进同出；good / 空原因时不输出，与后端一致 */
+      ...(inc.quality ? {quality: q.toLowerCase(), ...(qr ? {quality_reason: qr} : {})} : {}),
       ...sampleFields
     });
   });
   /* 顶层时间戳放在 points 之前：平台拿到报文先能定时间、再看测点，
-     无需把整段 points 解析完才在末尾读到 sendTsMs */
+     无需把整段 points 解析完才在末尾读到 sent_at_ms */
+  const dname = String(meta.name || '').trim();
   const data = {
-    gwId: gwId, devId: devId,
-    ...(inc.devName ? {devName: meta.name} : {}),
-    msgType: 'data', seq: 10241,
+    version: 2,
+    gateway_id: gwId, device_id: devId,
+    ...(inc.devName && dname && dname !== devId ? {device_name: dname} : {}),
+    msg_type: 'data', seq: 10241,
     ...(inc.latest ? {latest: true} : {}),
-    sendTsMs: sendMs,
-    ...(inc.sendTs ? {sendTs: fwIso(sendMs)} : {}),
+    sent_at_ms: sendMs,
+    ...(inc.sendTs ? {sent_at_iso: fwIso(sendMs)} : {}),
     points: points
   };
   const base = '/gateway/' + gwId + '/' + devId;
@@ -189,8 +202,11 @@ function fwFmtPayloads(opt){
 }
 /* ---------- 报警事件报文 ----------
    北向报警事件来自点位阈值报警（alarm_high / alarm_low），后端序列化为 AlarmEvent：
-   {msgType:"alarm", eventId, point_id, alarm_type:"high"|"low", value, threshold, event, timestamp}。
+   {version:2, msg_type:"point_alarm", event_id, gateway_id, device_id, point_id,
+    alarm_type:"high"|"low", value, threshold, event, occurred_at_ms}。
+   系统磁盘告警使用 msg_type:"system_alarm"（字段见后端 DiskAlarmEvent）。
    event：trigger 触发 / recover 恢复，同一事件持续触发只发一次 trigger，恢复时发 recover。
+   threshold：触发时为越限阈值；恢复时为该点位当前配置阈值，配置已移除时省略。
    本地报警规则（alarmRules）只在网关本地 /api/alarm-events 展示，不发布北向，不能拿来做北向预览。 */
 function fwAlarmPayload(){
   const devKey = Object.keys(devicePoints).find(id => (devicePoints[id] || []).length) || '';
@@ -204,35 +220,37 @@ function fwAlarmPayload(){
   const pick = hi || lo;
   /* 没有配置点位报警阈值时也给出通用报警格式示例，point_id / threshold 用占位值 */
   const generic = !pick;
-  const pointId = pick ? pick.id : (candidates[0] ? candidates[0].id : 'point_id');
+  const pointId = pick ? pick.id : (candidates[0] ? candidates[0].id : 'P01');
   const high = pick ? !!hi : true;
   const threshold = pick ? Number(high ? pick.p.alarmHi : pick.p.alarmLo) : 240;
   const ts = Date.now();
   const event = 'trigger';
-  /* 触发示例值取越过阈值 1 个单位；恢复事件的 threshold 后端固定输出 0 */
+  /* 触发示例值取越过阈值 1 个单位；恢复事件同样携带实际配置阈值（配置已移除时省略） */
   const value = high ? threshold + 1 : threshold - 1;
-  const pointField = pick ? { point_id: pick.id } : { point_id: pointId };
-  const data = {
-    msgType: 'alarm',
-    eventId: pointId + '-' + event + '-' + ts + '-0',
-    ...pointField,
-    alarm_type: high ? 'high' : 'low',
-    value: value,
-    threshold: threshold,
-    event: event,
-    timestamp: ts
-  };
   const gwId = fwEffectiveGwId();
   const meta = (typeof deviceMeta !== 'undefined' && deviceMeta[devKey]) || {};
   const devNo = String(meta.addr || '').replace(/\D/g, '') || '1';
   const devId = String(meta.devId || '').trim() || 'D' + devNo.padStart(3, '0');
+  const data = {
+    version: 2,
+    msg_type: 'point_alarm',
+    event_id: pointId + '-' + event + '-' + ts + '-0',
+    gateway_id: gwId,
+    device_id: devId,
+    point_id: pointId,
+    alarm_type: high ? 'high' : 'low',
+    value: value,
+    threshold: threshold,
+    event: event,
+    occurred_at_ms: ts
+  };
   const dataTopic = fwVal('#fwMqttTopic') || ('/gateway/' + gwId + '/' + devId + '/data');
   const custom = fwVal('#fwMqttAlarmTopic');
   /* 与后端 point_alarm_topic 一致：自定义报警主题原样使用，留空按当前数据主题派生 <topic>/alarm */
   return {data: data, topic: custom || (dataTopic + '/alarm'), generic: generic};
 }
 /* 反向控制请求 / 响应示例：按当前网关标识、可写点位、操作员白名单与 TTL 配置拼出，
-   与后端 command.rs 的 CommandResponse / RawCommand 字段口径保持一致 */
+   与后端 command.rs 的 CommandResponse / CommandRequest 字段口径保持一致 */
 function fwCmdPayloads(){
   const devKey = Object.keys(devicePoints).find(id => (devicePoints[id] || []).length) || '';
   const list = devKey ? (devicePoints[devKey] || []) : [];
@@ -266,26 +284,26 @@ function fwCmdPayloads(){
   const ts = Date.now();
   const rid = 'web-' + ts + '-1';
   const req = {
-    version: 1,
+    version: 2,
     request_id: rid,
-    gw_id: gwId,
-    op: 'write_points',
-    ts: ts,
+    gateway_id: gwId,
+    operation: 'write_points',
+    sent_at_ms: ts,
     ttl_ms: ttl,
     operator: ops[0] || 'mqtt-debug',
-    idempotency_key: 'ui-' + ts + '-1',
-    writes: [{id: pointId, value: value}]
+    writes: [{point_id: pointId, value: value}]
   };
   const resp = {
-    version: 1,
+    version: 2,
     request_id: rid,
-    gw_id: gwId,
-    op: 'write_points',
+    gateway_id: gwId,
+    operation: 'write_points',
     status: 'ok',
     code: 'OK',
     message: '全部写入成功（1/1）',
-    results: [{id: pointId, outcome: 'ok', value: value}],
-    ts: ts + 23
+    results: [{point_id: pointId, outcome: 'ok', code: 'OK', retryable: false, value: value}],
+    received_at_ms: ts + 12,
+    completed_at_ms: ts + 23
   };
   return {
     req: req,
@@ -354,7 +372,7 @@ function renderFwFmt(){
       : (function(){
           const custom = fwVal('#fwMqttAlarmTopic');
           if(!custom) return '；未配置报警主题时按当前数据主题派生 <数据主题>/alarm（当前 ' + a.topic + '，随数据主题变化），平台分别订阅即可把数据与事件分流';
-          if(custom === fwVal('#fwMqttTopic')) return '；报警主题与数据 Topic 相同，平台只能靠 msgType=alarm 区分数据与事件';
+          if(custom === fwVal('#fwMqttTopic')) return '；报警主题与数据 Topic 相同，平台靠 msg_type=point_alarm / data 区分数据与事件';
           return '；报警事件发到配置的独立主题，平台分别订阅即可把数据与事件分流';
         })())
       + (a.generic ? '；当前没有配置点位报警阈值（报警上限 / 报警下限），以上为通用报警事件格式示例，point_id / threshold 为占位值' : '');
@@ -469,7 +487,7 @@ function fwHookUrl(alarm){
   const port = fwVal('#fwPort') || (scheme === 'https' ? '443' : '80');
   return (fwVal('#fwHookMethod') || 'POST') + ' ' + scheme + '://' + host + ':' + port + fwHookPath(alarm);
 }
-/* 报警回调路径留空时沿用数据路径：两者共用一个入口，平台靠 msgType 分流 */
+/* 报警回调路径留空时沿用数据路径：两者共用一个入口，平台靠 msg_type 分流 */
 function fwHookPath(alarm){
   if(alarm && fwVal('#fwHookAlarmPath')) return fwVal('#fwHookAlarmPath');
   return fwVal('#fwHookPath') || '/api/energy';

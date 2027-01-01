@@ -36,7 +36,10 @@ mod tests;
 
 pub(crate) use ack::*;
 pub(crate) use command::{command_worker_loop, CommandProcessor, COMMAND_CHANNEL_CAPACITY};
-pub use command::{CommandHealth, CommandResponse, PointWriteExecutor};
+pub use command::{
+    CommandHealth, CommandResponse, CommandResultItem, PointWriteExecutor,
+    MAX_COMMAND_PAYLOAD_BYTES, SUPPORTED_COMMAND_OPERATIONS, SUPPORTED_COMMAND_VERSIONS,
+};
 pub(crate) use outbox_writer::{outbox_writer_loop, OutboxCmd};
 pub(crate) use protocol::{ClientHandle, EventLoopHandle, MqttEvent};
 #[cfg(test)]

@@ -1,24 +1,25 @@
 //! 北向数据报文 JSON 构建（MQTT / Webhook 共用）
 //!
 //! 报文字段口径与前端「数据格式」预览（`fw-json.js`）保持一致：
-//! 顶层按设备一条报文，测点字段如下（必需字段恒输出，可选字段由
-//! [`PayloadOptFields`] 控制是否输出）：
+//! 顶层按设备一条报文，字段统一 snake_case，测点字段如下（必需字段恒输出，
+//! 可选字段由 [`PayloadOptFields`] 控制是否输出）：
 //!
-//! - 顶层必需：`gwId`、`devId`、`msgType`（固定 `data`）、`seq`、`sendTsMs`、`points`
-//! - 顶层可选：`devName`、`latest`、`sendTs`
-//! - 测点必需：`pointId`、`pointValue`（质量 bad 时为 `null`）、`pointStatus`（1 成功 / 2 存疑 / 0 失败）、`sampleTsMs`
-//! - 测点可选：`pointName`、`unit`、`quality`（大写）/ `qualityReason`、`sampleTs`
-//! - 扩展字段：枚举转换命中时附带 `valueText`（与历史/报文字段同源，不受勾选控制）
+//! - 顶层必需：`version`（固定 `2`）、`gateway_id`、`device_id`、`msg_type`（固定 `data`）、`seq`、`sent_at_ms`、`points`
+//! - 顶层可选：`device_name`、`latest`、`sent_at_iso`
+//! - 测点必需：`point_id`、`point_value`（质量 bad 时为 `null`）、`point_status`（1 成功 / 2 存疑 / 0 失败）、`sampled_at_ms`
+//! - 测点可选：`point_name`、`unit`、`quality`（小写 good/uncertain/bad）/ `quality_reason`、`sampled_at_iso`
+//!   （勾选后值为空、或 `device_name`/`point_name` 与对应 ID 相同时省略，避免重复/空串噪声）
+//! - 扩展字段：枚举转换命中时附带 `value_text`（与历史/报文字段同源，不受勾选控制）
 //!
-//! 每条设备报文固定以 `P00` 设备在线状态点开头（`sampleTsMs` 取报文构建时刻）；
+//! 每条设备报文固定以 `P00` 设备在线状态点开头（`sampled_at_ms` 取报文构建时刻）；
 //! 若输入里已经采集到真实 `P00` 点，则不再重复合成。合成口径按本批质量取三态：
-//! 含 Good 点 → 在线（`pointValue=1` / `pointStatus=1` / `quality=GOOD`）；
-//! 仅 Uncertain → 在线但存疑（`1` / `2` / `UNCERTAIN`）；
-//! 全部 Bad（设备整批离线/读取失败）→ 离线（`0` / `0` / `BAD`），
+//! 含 Good 点 → 在线（`point_value=1` / `point_status=1` / `quality=good`）；
+//! 仅 Uncertain → 在线但存疑（`1` / `2` / `uncertain`）；
+//! 全部 Bad（设备整批离线/读取失败）→ 离线（`0` / `0` / `bad`），
 //! 与前端 `fw-json.js` 的「离线 P00=0」口径一致。
 //!
-//! `sampleTsMs` 是采样时刻（毫秒），`sendTsMs` 是构建时刻（毫秒）；两者恒输出，
-//! 对应可读 ISO 时间 `sampleTs` / `sendTs` 各自受勾选控制。
+//! `sampled_at_ms` 是采样时刻（毫秒），`sent_at_ms` 是构建时刻（毫秒）；两者恒输出，
+//! 对应可读 ISO 时间 `sampled_at_iso` / `sent_at_iso` 为可选字段（默认关闭）。
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -33,7 +34,7 @@ use chrono::{Local, TimeZone};
 use crate::config::{GatewayConfig, PayloadOptFields, PointConfig, WebhookConfig};
 use crate::engine::model::DataPoint;
 
-/// 网关标识缺省值（未配置客户端 ID 时使用，避免报文 `gwId` 为空串）。
+/// 网关标识缺省值（未配置客户端 ID 时使用，避免报文 `gateway_id` 为空串）。
 pub const DEFAULT_GATEWAY_ID: &str = "gateway";
 
 /// 报文构建所需的元数据快照：报文格式开关 + 设备/测点名称与单位查找表。
@@ -42,7 +43,7 @@ pub const DEFAULT_GATEWAY_ID: &str = "gateway";
 /// `set_payload_meta` / `refresh_payload_points` 替换快照。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PayloadMeta {
-    /// 网关标识（`gwId`）
+    /// 网关标识（`gateway_id`）
     pub gateway_id: String,
     /// 可选字段开关
     pub opt_fields: PayloadOptFields,
@@ -130,7 +131,7 @@ impl PayloadMeta {
         }
     }
 
-    fn effective_gw_id(&self) -> &str {
+    pub(crate) fn effective_gw_id(&self) -> &str {
         let gw = self.gateway_id.trim();
         if gw.is_empty() {
             DEFAULT_GATEWAY_ID
@@ -139,29 +140,28 @@ impl PayloadMeta {
         }
     }
 
-    fn device_name<'a>(&'a self, device_id: &'a str) -> &'a str {
+    fn device_name(&self, device_id: &str) -> Option<&str> {
         self.device_names
             .get(device_id)
             .map(String::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(device_id)
+            .filter(|s| !s.is_empty() && *s != device_id)
     }
 
-    fn point_name<'a>(&'a self, point_id: &'a str) -> &'a str {
+    fn point_name(&self, point_id: &str) -> Option<&str> {
         self.point_names
             .get(point_id)
             .map(String::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(point_id)
+            .filter(|s| !s.is_empty() && *s != point_id)
     }
 
-    fn point_unit(&self, point_id: &str) -> &str {
+    fn point_unit(&self, point_id: &str) -> Option<&str> {
         self.point_units
             .get(point_id)
             .map(String::as_str)
-            .unwrap_or("")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     }
 }
 
@@ -176,56 +176,49 @@ pub(crate) struct PayloadInput<'a> {
     pub source_ts: i64,
     /// 入队/上报时刻（毫秒），`source_ts` 缺失时的兜底
     pub timestamp: i64,
-    /// 枚举转换文本（命中时附加 `valueText`）
+    /// 枚举转换文本（命中时附加 `value_text`）
     pub value_text: Option<String>,
 }
 
 #[derive(serde::Serialize)]
 struct WirePoint<'a> {
-    #[serde(rename = "pointId")]
     point_id: &'a str,
-    #[serde(rename = "pointName", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     point_name: Option<&'a str>,
-    #[serde(rename = "pointValue")]
     point_value: Option<f64>,
-    #[serde(rename = "pointStatus")]
     point_status: u8,
-    #[serde(rename = "unit", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     unit: Option<&'a str>,
-    #[serde(rename = "quality", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     quality: Option<String>,
-    #[serde(rename = "qualityReason", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     quality_reason: Option<&'a str>,
-    #[serde(rename = "sampleTsMs")]
-    sample_ts_ms: i64,
-    #[serde(rename = "sampleTs", skip_serializing_if = "Option::is_none")]
-    sample_ts: Option<String>,
-    /// 枚举转换文本标签：仅命中 enum 规则时出现，与前端固定字段同为 camelCase。
-    #[serde(rename = "valueText", skip_serializing_if = "Option::is_none")]
+    sampled_at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sampled_at_iso: Option<String>,
+    /// 枚举转换文本标签：仅命中 enum 规则时出现。
+    #[serde(skip_serializing_if = "Option::is_none")]
     value_text: Option<&'a str>,
 }
 
 #[derive(serde::Serialize)]
 struct WireReport<'a> {
-    #[serde(rename = "gwId")]
-    gw_id: &'a str,
-    #[serde(rename = "devId")]
-    dev_id: &'a str,
-    #[serde(rename = "devName", skip_serializing_if = "Option::is_none")]
-    dev_name: Option<&'a str>,
-    #[serde(rename = "msgType")]
+    version: u8,
+    gateway_id: &'a str,
+    device_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_name: Option<&'a str>,
     msg_type: &'static str,
     seq: u64,
-    #[serde(rename = "latest", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     latest: Option<bool>,
-    #[serde(rename = "sendTsMs")]
-    send_ts_ms: i64,
-    #[serde(rename = "sendTs", skip_serializing_if = "Option::is_none")]
-    send_ts: Option<String>,
+    sent_at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sent_at_iso: Option<String>,
     points: Vec<WirePoint<'a>>,
 }
 
-/// 质量戳 → `pointStatus` 三态（1 成功 / 2 存疑 / 0 失败）。
+/// 质量戳 → `point_status` 三态（1 成功 / 2 存疑 / 0 失败）。
 fn point_status(quality: &str) -> u8 {
     match quality.trim().to_ascii_lowercase().as_str() {
         "good" => 1,
@@ -234,11 +227,11 @@ fn point_status(quality: &str) -> u8 {
     }
 }
 
-/// 由本批点位质量推导合成的 `P00` 设备在线状态：`(pointValue, pointStatus, quality)`。
+/// 由本批点位质量推导合成的 `P00` 设备在线状态：`(point_value, point_status, quality)`。
 ///
-/// - 含 Good 点 → 在线 `1` / `1` / `GOOD`；
-/// - 无 Good 但含 Uncertain 点 → 在线但存疑 `1` / `2` / `UNCERTAIN`；
-/// - 全部 Bad（设备整批离线/读取失败）→ 离线 `0` / `0` / `BAD`。
+/// - 含 Good 点 → 在线 `1` / `1` / `good`；
+/// - 无 Good 但含 Uncertain 点 → 在线但存疑 `1` / `2` / `uncertain`；
+/// - 全部 Bad（设备整批离线/读取失败）→ 离线 `0` / `0` / `bad`。
 ///
 /// 旧实现恒报在线 `1`，设备整批离线时北向仍显示在线，与前端的
 /// 「离线 P00=0」判定互斥。
@@ -257,11 +250,11 @@ fn device_online_state(group: &[&PayloadInput<'_>]) -> (f64, u8, &'static str) {
         }
     }
     let (value, quality) = if has_good {
-        (1.0, "GOOD")
+        (1.0, "good")
     } else if has_uncertain {
-        (1.0, "UNCERTAIN")
+        (1.0, "uncertain")
     } else {
-        (0.0, "BAD")
+        (0.0, "bad")
     };
     (value, point_status(quality), quality)
 }
@@ -301,7 +294,11 @@ pub(crate) fn build_payload<'a>(
     for device_id in order {
         let group = &groups[device_id];
         let report_seq = seq.fetch_add(1, Ordering::Relaxed);
-        let dev_name = opt.dev_name.then(|| meta.device_name(device_id));
+        let dev_name = if opt.dev_name {
+            meta.device_name(device_id)
+        } else {
+            None
+        };
         let send_ts = opt.send_ts.then(|| local_iso(send_ts_ms));
 
         let has_p00 = group.iter().any(|i| i.point_id == "P00");
@@ -316,11 +313,11 @@ pub(crate) fn build_payload<'a>(
                 point_name: opt.point_name.then_some("设备状态"),
                 point_value: Some(online_value),
                 point_status: online_status,
-                unit: opt.unit.then_some(""),
+                unit: None,
                 quality: opt.quality.then(|| online_quality.to_string()),
                 quality_reason: None,
-                sample_ts_ms: send_ts_ms,
-                sample_ts: opt.sample_ts.then(|| local_iso(send_ts_ms)),
+                sampled_at_ms: send_ts_ms,
+                sampled_at_iso: opt.sample_ts.then(|| local_iso(send_ts_ms)),
                 value_text: None,
             });
         }
@@ -338,7 +335,7 @@ pub(crate) fn build_payload<'a>(
             } else {
                 send_ts_ms
             };
-            let quality = opt.quality.then(|| quality_lc.to_ascii_uppercase());
+            let quality = opt.quality.then(|| quality_lc.clone());
             let quality_reason = if opt.quality && !input.quality_reason.trim().is_empty() {
                 Some(input.quality_reason)
             } else {
@@ -346,32 +343,63 @@ pub(crate) fn build_payload<'a>(
             };
             points.push(WirePoint {
                 point_id: input.point_id,
-                point_name: opt.point_name.then(|| meta.point_name(input.point_id)),
+                point_name: if opt.point_name {
+                    meta.point_name(input.point_id)
+                } else {
+                    None
+                },
                 point_value,
                 point_status: point_status(&quality_lc),
-                unit: opt.unit.then(|| meta.point_unit(input.point_id)),
+                unit: if opt.unit {
+                    meta.point_unit(input.point_id)
+                } else {
+                    None
+                },
                 quality,
                 quality_reason,
-                sample_ts_ms,
-                sample_ts: opt.sample_ts.then(|| local_iso(sample_ts_ms)),
+                sampled_at_ms: sample_ts_ms,
+                sampled_at_iso: opt.sample_ts.then(|| local_iso(sample_ts_ms)),
                 value_text: input.value_text.as_deref().filter(|s| !s.is_empty()),
             });
         }
 
         reports.push(WireReport {
-            gw_id,
-            dev_id: device_id,
-            dev_name,
+            version: 2,
+            gateway_id: gw_id,
+            device_id,
+            device_name: dev_name,
             msg_type: "data",
             seq: report_seq,
             latest: opt.latest.then_some(true),
-            send_ts_ms,
-            send_ts,
+            sent_at_ms: send_ts_ms,
+            sent_at_iso: send_ts,
             points,
         });
     }
 
     serde_json::to_vec(&reports)
+}
+
+/// 发布前按目标通道改写报警事件里的 `gateway_id`。
+///
+/// MQTT 与 Webhook 各自可配置独立网关标识，而报警事件由引擎统一序列化后扇出；
+/// 若不在各发布通道入口改写，两条通道的报警 `gateway_id` 会与各自数据报文不一致。
+/// 非 JSON 对象或已是目标标识时原样返回，避免不必要的重排/开销。
+pub(crate) fn stamp_gateway_id(payload: Vec<u8>, gateway_id: &str) -> Vec<u8> {
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&payload) else {
+        return payload;
+    };
+    let Some(obj) = value.as_object_mut() else {
+        return payload;
+    };
+    if obj.get("gateway_id").and_then(|v| v.as_str()) == Some(gateway_id) {
+        return payload;
+    }
+    obj.insert(
+        "gateway_id".to_string(),
+        serde_json::Value::String(gateway_id.to_string()),
+    );
+    serde_json::to_vec(&value).unwrap_or(payload)
 }
 
 /// 把待发送报文标记为补传/重放：`latest` 字段存在时改为 `false`。

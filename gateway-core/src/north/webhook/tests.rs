@@ -352,30 +352,31 @@ async fn webhook_payload_uses_shared_schema_and_opt_fields() {
     let payload = &pending[0].1.payload;
     let v: serde_json::Value = serde_json::from_slice(payload).expect("payload 应为合法 JSON");
     let r = &v[0];
-    assert_eq!(r["gwId"], "gw_wh");
-    assert_eq!(r["devId"], "d1");
-    assert_eq!(r["msgType"], "data");
+    assert_eq!(r["version"], 2);
+    assert_eq!(r["gateway_id"], "gw_wh");
+    assert_eq!(r["device_id"], "d1");
+    assert_eq!(r["msg_type"], "data");
     assert!(r["seq"].is_u64());
-    assert!(r["sendTsMs"].is_i64());
-    // 勾选为输出：latest / pointName；未勾选：devName / sendTs / unit / quality / sampleTs
+    assert!(r["sent_at_ms"].is_i64());
+    // 勾选为输出：latest / point_name；未勾选：device_name / sent_at_iso / unit / quality / sampled_at_iso
     assert_eq!(r["latest"], true);
-    assert!(r.get("devName").is_none());
-    assert!(r.get("sendTs").is_none());
+    assert!(r.get("device_name").is_none());
+    assert!(r.get("sent_at_iso").is_none());
     let p00 = &r["points"][0];
-    assert_eq!(p00["pointId"], "P00");
-    assert_eq!(p00["pointName"], "设备状态");
-    assert_eq!(p00["pointValue"], 1.0);
-    assert_eq!(p00["pointStatus"], 1);
+    assert_eq!(p00["point_id"], "P00");
+    assert_eq!(p00["point_name"], "设备状态");
+    assert_eq!(p00["point_value"], 1.0);
+    assert_eq!(p00["point_status"], 1);
     // 本用例关闭 quality / unit：P00 同样不得输出这些可选字段
     assert!(p00.get("quality").is_none());
     assert!(p00.get("unit").is_none());
     let p = &r["points"][1];
-    assert_eq!(p["pointId"], "p1");
-    assert_eq!(p["pointName"], "有功功率");
-    assert_eq!(p["pointValue"], 7.5);
-    assert_eq!(p["pointStatus"], 1);
-    assert!(p["sampleTsMs"].is_i64());
-    for key in ["unit", "quality", "qualityReason", "sampleTs"] {
+    assert_eq!(p["point_id"], "p1");
+    assert_eq!(p["point_name"], "有功功率");
+    assert_eq!(p["point_value"], 7.5);
+    assert_eq!(p["point_status"], 1);
+    assert!(p["sampled_at_ms"].is_i64());
+    for key in ["unit", "quality", "quality_reason", "sampled_at_iso"] {
         assert!(p.get(key).is_none(), "未勾选的可选字段 {key} 不应输出: {p}");
     }
 }

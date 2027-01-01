@@ -1965,7 +1965,7 @@ function testNorthBatch5() {
     const status = read('fw-status.js');
     assert.ok(json.includes("const p00Status = hasGood ? 1 : (hasUncertain ? 2 : 0);"), 'P00 未按批质量推导 pointStatus');
     assert.ok(json.includes("const selQuality = x => meta.offline ? 'BAD'"), 'P00 未把离线设备视为 BAD');
-    assert.ok(!json.includes('pointStatus: 1,\n    ...(inc.unit'), 'P00 仍固定输出 pointStatus=1');
+    assert.ok(!json.includes('point_status: 1,\n    ...(inc.unit'), 'P00 仍固定输出 point_status=1');
     assert.ok(fw.includes("if(o.tls === '' || o.tls === '关闭') o.tls = '不加密';"), 'MQTT 旧 TLS 空/关闭标签未归一');
     assert.ok(fw.includes("if(o.auth === '' || o.auth === '不认证') o.auth = '匿名';"), 'MQTT 旧认证标签未归一');
     assert.ok(fw.includes("if(o.auth === '' || o.auth === '无认证' || o.auth === '不认证') o.auth = '匿名';"), 'Webhook 旧认证标签未归一');
@@ -1993,15 +1993,19 @@ function testNorthBatch5() {
     assert.ok(json.includes("const el = $('#fwHookGatewayId');"), 'fw-json.js Webhook 网关标识预览未读取表单当前值');
   });
 
-  check('north-batch5：报警事件预览按后端 AlarmEvent 字段与主题派生，不再使用 raise/clear 旧规则报文', () => {
+  check('north-batch5：数据/报警预览按后端 snake_case v2 字段与主题派生，不再使用旧字段报文', () => {
     const fw = read('fw-json.js');
     const html = readHtml();
-    assert.ok(fw.includes("msgType: 'alarm'") && fw.includes('alarm_type:'), 'fw-json.js 未按 AlarmEvent 字段构造报警预览');
-    assert.ok(fw.includes('point_id: pick.id') && fw.includes('threshold: threshold'), 'fw-json.js 报警预览缺少 point_id/threshold');
+    assert.ok(fw.includes("msg_type: 'point_alarm'") && fw.includes('alarm_type:'), 'fw-json.js 未按 AlarmEvent 字段构造报警预览');
+    assert.ok(fw.includes('point_id: pointId') && fw.includes('occurred_at_ms: ts') && fw.includes('threshold: threshold'), 'fw-json.js 报警预览缺少 point_id/occurred_at_ms/threshold');
+    assert.ok(fw.includes("msg_type: 'data'") && fw.includes('gateway_id: gwId') && fw.includes('device_id: devId'), 'fw-json.js 数据预览未切换 snake_case v2 字段');
+    assert.ok(fw.includes('sent_at_ms: sendMs') && fw.includes('sampled_at_ms: sampleMs') && fw.includes('quality: q.toLowerCase()'), 'fw-json.js 数据预览缺少 *_at_ms 或小写 quality');
+    assert.ok(fw.includes("sendTs:false") && fw.includes("sampleTs:false"), 'fw-json.js 可读 ISO 时间默认未关闭');
     assert.ok(!fw.includes("event: 'raise'"), 'fw-json.js 仍输出已废弃的 raise 事件');
     assert.ok(fw.includes("dataTopic + '/alarm'"), '默认报警主题未按 <数据主题>/alarm 派生');
     assert.ok(!fw.includes('Content-Type 可选'), '数据格式说明仍宣称 Content-Type 可选');
-    assert.ok(html.includes('alarm_type') && html.includes('trigger 触发 / recover 恢复'), 'workbench-ui.html 报警字段说明未更新');
+    assert.ok(html.includes('alarm_type') && html.includes('occurred_at_ms') && html.includes('trigger 触发 / recover 恢复'), 'workbench-ui.html 报警字段说明未更新');
+    assert.ok(html.includes('point_id') && html.includes('sampled_at_ms') && html.includes('device_name'), 'workbench-ui.html 数据字段说明未更新');
     assert.ok(!html.includes('raise 触发 / clear 恢复'), 'workbench-ui.html 仍保留 raise/clear 旧文案');
   });
 

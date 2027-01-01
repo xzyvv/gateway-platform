@@ -7,6 +7,10 @@
 //! 说明：本地注入用于验证命令契约与写链路；Broker 环回用于验证真实订阅/发布/ACL 全链路。
 
 use super::*;
+use gateway_core::config::MQTT_COMMAND_TTL_MAX_MS;
+use gateway_core::north::mqtt::{
+    MAX_COMMAND_PAYLOAD_BYTES, SUPPORTED_COMMAND_OPERATIONS, SUPPORTED_COMMAND_VERSIONS,
+};
 
 /// 调试接口查询参数。
 #[derive(Debug, Default, serde::Deserialize)]
@@ -49,6 +53,12 @@ pub(crate) async fn mqtt_command_status(
         "qos": cmd.qos,
         "default_ttl_ms": cmd.default_ttl_ms,
         "max_writes": cmd.max_writes,
+        "supported_versions": SUPPORTED_COMMAND_VERSIONS,
+        "supported_operations": SUPPORTED_COMMAND_OPERATIONS,
+        "max_payload_bytes": MAX_COMMAND_PAYLOAD_BYTES,
+        "dedup_window_ms": MQTT_COMMAND_TTL_MAX_MS,
+        /* 去重/幂等缓存目前仅在进程内，重启后失效；调用方需据此决定重试策略 */
+        "dedup_persistent": false,
         "allowed_operators": cmd.allowed_operators,
         "last_command": last_command,
     }))

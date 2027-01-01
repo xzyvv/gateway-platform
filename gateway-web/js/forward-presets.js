@@ -29,8 +29,8 @@ const FW_PRESET_KEY_LABELS = {
     token:'Token', clientId:'网关标识（gwId）', header:'自定义请求头', tls:'连接加密', caCert:'CA 证书', clientCert:'客户端证书',
     clientKey:'客户端私钥', okBody:'成功响应体判定'}
 };
-const FW_PRESET_JSON_LABELS = {devName:'设备名', latest:'latest 标志', sendTs:'发送时间',
-  pointName:'测点名', unit:'单位', sampleTs:'采集时间', quality:'质量戳'};
+const FW_PRESET_JSON_LABELS = {devName:'device_name（设备名）', latest:'latest 标志', sendTs:'sent_at_iso（发送时间）',
+  pointName:'point_name（测点名）', unit:'unit（单位）', sampleTs:'sampled_at_iso（采集时间）', quality:'quality（质量戳）'};
 function fwPresetPreviewHtml(p){
   if(!p) return '<div class="fw-preset-pv-empty">选择一个预设查看完整参数</div>';
   const proto = p.proto === 'Webhook' ? 'Webhook' : 'MQTT';

@@ -5,10 +5,10 @@ let mqttCmdPoints = [];
 let mqttCmdStatus = null;
 let mqttCmdLastReq = null;
 let mqttCmdLastMode = 'local';
-let mqttCmdLastRespTs = null;
+let mqttCmdLastRespCompletedAt = null;
 let mqttCmdHistory = [];
 let mqttCmdBusy = false;
-let mqttCmdClockOffset = 0; /* 网关时间 - 浏览器时间（毫秒），用于校正指令 ts */
+let mqttCmdClockOffset = 0; /* 网关时间 - 浏览器时间（毫秒），用于校正指令 sent_at_ms */
 
 function mqttCmdEsc(v){
   return (typeof escHtml === 'function') ? escHtml(v == null ? '' : String(v))
@@ -32,6 +32,10 @@ function mqttCmdRenderStatus(){
     + ' · QoS ' + (st.qos === undefined ? '—' : st.qos)
     + ' · 默认 TTL ' + (st.default_ttl_ms === undefined ? '—' : st.default_ttl_ms) + ' ms'
     + ' · 单条最大点位数 ' + (st.max_writes === undefined ? '—' : st.max_writes) + '\n'
+    + (Array.isArray(st.supported_versions) && st.supported_versions.length ? '支持版本：v' + st.supported_versions.join('/v') + ' · ' : '')
+    + (Array.isArray(st.supported_operations) && st.supported_operations.length ? '支持操作：' + st.supported_operations.join('、') + ' · ' : '')
+    + (st.max_payload_bytes === undefined ? '' : '最大报文 ' + st.max_payload_bytes + ' 字节 · ')
+    + (st.dedup_window_ms === undefined ? '' : '去重窗口 ' + st.dedup_window_ms + ' ms（仅进程内，重启失效）\n')
     + '操作员白名单：' + ops;
   if(st.subscribe_error && !st.subscribed) text += '\n订阅失败原因：' + st.subscribe_error;
   const lc = st.last_command;
@@ -127,22 +131,23 @@ async function mqttCmdSend(req, isResend, mode){
   let ms = 0;
   /* 发送前即记录本次请求：即使 HTTP/环回超时失败，也可用同 request_id 幂等重发核实，
      避免用户直接重新生成新指令导致设备被二次写入。 */
-  if(!isResend){ mqttCmdLastReq = req; mqttCmdLastMode = useMode; mqttCmdLastRespTs = null; }
+  if(!isResend){ mqttCmdLastReq = req; mqttCmdLastMode = useMode; mqttCmdLastRespCompletedAt = null; }
   try{
     const resp = await GwApi.mqttCommandDebug(req, useMode);
     const t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     ms = Math.round(t1 - t0);
-    const hadBaseline = mqttCmdLastRespTs !== null;
-    if(mqttCmdLastRespTs === null) mqttCmdLastRespTs = resp && resp.ts;
+    const hadBaseline = mqttCmdLastRespCompletedAt !== null;
+    const respCompletedAt = resp ? (resp.completed_at_ms !== undefined ? resp.completed_at_ms : null) : null;
+    if(mqttCmdLastRespCompletedAt === null) mqttCmdLastRespCompletedAt = respCompletedAt;
     if(respBox) respBox.textContent = JSON.stringify(resp, null, 2);
     const status = (resp && resp.status) || 'unknown';
     const code = (resp && resp.code) || '';
     const results = (resp && Array.isArray(resp.results)) ? resp.results : [];
     let note = '';
-    if(isResend && hadBaseline && mqttCmdLastRespTs !== null && resp && resp.ts === mqttCmdLastRespTs)
-      note = '\n同 request_id 重发命中幂等回放：响应 ts 与首次一致，未二次执行写入。';
+    if(isResend && hadBaseline && mqttCmdLastRespCompletedAt !== null && respCompletedAt === mqttCmdLastRespCompletedAt)
+      note = '\n同 request_id 重发命中幂等回放：响应时间与首次一致，未二次执行写入。';
     else if(isResend && hadBaseline)
-      note = '\n同 request_id 重发返回了新的响应 ts：请确认是否命中缓存或 request_id 已变化。';
+      note = '\n同 request_id 重发返回了新的响应时间：请确认是否命中缓存或 request_id 已变化。';
     else if(isResend)
       note = '\n首次请求失败后重发已收到响应：可能是幂等回放，也可能是首次执行成功；请结合响应与设备状态确认。';
     if(useMode === 'broker') note += '\n本次经 Broker 环回（耗时含发布/订阅投递往返）。';
@@ -152,13 +157,14 @@ async function mqttCmdSend(req, isResend, mode){
         + ' · <span class="k">错误码</span> ' + mqttCmdEsc(code)
         + ' · <span class="k">耗时</span> ' + mqttCmdEsc(ms) + ' ms\n'
         + '<span class="k">说明</span> ' + mqttCmdEsc((resp && resp.message) || '')
-        + (results.length ? '\n' + results.map(r => '· 点位 ' + mqttCmdEsc(r.id) + ' → ' + mqttCmdEsc(r.outcome)
+        + (results.length ? '\n' + results.map(r => '· 点位 ' + mqttCmdEsc(r.point_id) + ' → ' + mqttCmdEsc(r.outcome)
+            + (r.code ? '[' + mqttCmdEsc(r.code) + ']' : '')
             + '（值 ' + mqttCmdEsc(r.value) + '）' + (r.message ? ' ' + mqttCmdEsc(r.message) : '')).join('\n') : '')
         + (note ? '\n' + mqttCmdEsc(note.trim()) : '');
     }
     mqttCmdHistory.unshift({
       at: new Date().toLocaleTimeString(), rid: req.request_id, mode: useMode,
-      point: (req.writes && req.writes[0] && req.writes[0].id) || '—',
+      point: (req.writes && req.writes[0] && req.writes[0].point_id) || '—',
       value: (req.writes && req.writes[0] && req.writes[0].value),
       status: status, code: code, ms: ms, replayed: !!isResend
     });
@@ -175,7 +181,7 @@ async function mqttCmdSend(req, isResend, mode){
       + '不要直接重新生成指令重复写设备。';
     mqttCmdHistory.unshift({
       at: new Date().toLocaleTimeString(), rid: req.request_id, mode: useMode,
-      point: (req.writes && req.writes[0] && req.writes[0].id) || '—',
+      point: (req.writes && req.writes[0] && req.writes[0].point_id) || '—',
       value: (req.writes && req.writes[0] && req.writes[0].value),
       status: 'error', code: (err && err.code !== undefined ? String(err.code) : 'E_REQUEST'),
       ms: ms, replayed: !!isResend
@@ -219,15 +225,14 @@ function mqttCmdBuildAndSend(){
   }
   const st = mqttCmdStatus || {};
   const req = {
-    version: 1,
+    version: 2,
     request_id: mqttCmdNewId('web'),
-    gw_id: st.gateway_id || '',
-    op: 'write_points',
-    ts: Date.now() + mqttCmdClockOffset,
+    gateway_id: st.gateway_id || '',
+    operation: 'write_points',
+    sent_at_ms: Date.now() + mqttCmdClockOffset,
     ttl_ms: ttl,
     operator: operator,
-    idempotency_key: mqttCmdNewId('ui'),
-    writes: [{ id: pointId, value: val }]
+    writes: [{ point_id: pointId, value: val }]
   };
   mqttCmdSend(req, false, mode);
 }
@@ -252,7 +257,7 @@ function mqttCmdToolBody(){
       <button class="btn-light" id="tbMqttCmdResend" type="button" disabled>同 request_id 重发（验证幂等）</button>
     </div>
     <div class="fp-frow">
-      <div class="fld"><label>请求 JSON</label><div class="fp-out" id="tbMqttCmdReqJson">发送后在此展示自动生成的指令 JSON（request_id / idempotency_key / ts / writes）</div></div>
+      <div class="fld"><label>请求 JSON</label><div class="fp-out" id="tbMqttCmdReqJson">发送后在此展示自动生成的指令 JSON（version / request_id / gateway_id / operation / sent_at_ms / writes）</div></div>
       <div class="fld"><label>响应 JSON</label><div class="fp-out" id="tbMqttCmdRespJson">等待响应</div></div>
     </div>
     <div class="fp-out" id="tbMqttCmdResult">本地注入走与 Broker 下行相同的命令管线：JSON 校验 → TTL / request_id 去重 → 统一写服务（白名单 / 范围 / 三态 / 审计）→ 响应组装。选择 Broker 环回可进一步验证真实发布/订阅/ACL 全链路。</div>

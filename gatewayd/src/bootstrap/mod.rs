@@ -186,6 +186,7 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
         alarm_points,
         alarm_publisher,
         &config.mqtt.topic,
+        config.mqtt.effective_gateway_id(),
     ));
     alarm_state.set_alarm_topic(config.mqtt.alarm_topic.clone());
 

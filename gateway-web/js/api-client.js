@@ -684,7 +684,7 @@
     };
   }
   function mapOptFields(v, fallback){
-    const base = fallback || { devName:true, latest:true, sendTs:true, pointName:true, unit:true, sampleTs:true, quality:true };
+    const base = fallback || { devName:true, latest:true, sendTs:false, pointName:true, unit:true, sampleTs:false, quality:true };
     const q = {};
     Object.keys(base).forEach(k => { q[k] = v && typeof v[k] === 'boolean' ? v[k] : !!base[k]; });
     return q;

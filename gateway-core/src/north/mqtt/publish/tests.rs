@@ -451,7 +451,7 @@ async fn publish_uses_single_topic_without_retain() {
         .as_array()
         .expect("顶层应为设备报文数组")
         .iter()
-        .map(|r| r["devId"].as_str().unwrap_or_default())
+        .map(|r| r["device_id"].as_str().unwrap_or_default())
         .collect();
     assert!(
         devices.contains(&"dev1") && devices.contains(&"dev2"),
@@ -514,7 +514,7 @@ async fn mqtt_v5_connects_and_publishes_data() {
         .as_array()
         .expect("顶层应为设备报文数组")
         .iter()
-        .map(|r| r["devId"].as_str().unwrap_or_default())
+        .map(|r| r["device_id"].as_str().unwrap_or_default())
         .collect::<Vec<_>>();
     assert!(
         devices.contains(&"dev1"),

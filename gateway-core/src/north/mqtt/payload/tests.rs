@@ -54,22 +54,22 @@ fn test_build_payload_default_groups_by_device() {
     let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let reports = v.as_array().unwrap();
     assert_eq!(reports.len(), 1);
-    assert_eq!(reports[0]["devId"], "dev1");
-    assert_eq!(reports[0]["devName"], "设备一");
+    assert_eq!(reports[0]["device_id"], "dev1");
+    assert_eq!(reports[0]["device_name"], "设备一");
     let points = reports[0]["points"].as_array().unwrap();
     assert_eq!(points.len(), 3);
-    assert_eq!(points[0]["pointId"], "P00");
-    assert_eq!(points[0]["pointName"], "设备状态");
-    assert_eq!(points[0]["pointValue"], 1.0);
-    assert_eq!(points[0]["pointStatus"], 1);
-    assert_eq!(points[0]["unit"], "");
-    assert_eq!(points[1]["pointId"], "p1");
-    assert_eq!(points[1]["pointName"], "测点一");
-    assert_eq!(points[1]["pointStatus"], 1);
-    assert_eq!(points[2]["pointId"], "p2");
-    // 未配置名称/单位的点位回退 ID / 空串
-    assert_eq!(points[2]["pointName"], "p2");
-    assert_eq!(points[2]["unit"], "");
+    assert_eq!(points[0]["point_id"], "P00");
+    assert_eq!(points[0]["point_name"], "设备状态");
+    assert_eq!(points[0]["point_value"], 1.0);
+    assert_eq!(points[0]["point_status"], 1);
+    assert!(points[0].get("unit").is_none(), "P00 不输出空单位");
+    assert_eq!(points[1]["point_id"], "p1");
+    assert_eq!(points[1]["point_name"], "测点一");
+    assert_eq!(points[1]["point_status"], 1);
+    assert_eq!(points[2]["point_id"], "p2");
+    // 未配置名称/单位的点位省略可选字段，不重复 ID、不输出空串
+    assert!(points[2].get("point_name").is_none());
+    assert!(points[2].get("unit").is_none());
 }
 
 /// 勾选的可选字段真实影响报文：取消勾选后对应键不输出，必需字段仍在
@@ -87,25 +87,38 @@ fn test_optional_fields_control_mqtt_payload() {
     });
     let v: serde_json::Value = serde_json::from_slice(&build_with_meta(&items, &meta)).unwrap();
     let r = &v[0];
-    assert!(r.get("devName").is_none());
+    assert!(r.get("device_name").is_none());
     assert!(r.get("latest").is_none());
-    assert!(r.get("sendTs").is_none());
-    assert_eq!(r["gwId"], "gw_test");
-    assert_eq!(r["devId"], "dev1");
-    assert_eq!(r["msgType"], "data");
+    assert!(r.get("sent_at_iso").is_none());
+    assert_eq!(r["version"], 2);
+    assert_eq!(r["gateway_id"], "gw_test");
+    assert_eq!(r["device_id"], "dev1");
+    assert_eq!(r["msg_type"], "data");
     assert!(r["seq"].is_u64());
-    assert!(r["sendTsMs"].is_i64());
+    assert!(r["sent_at_ms"].is_i64());
     let p = &r["points"][1];
-    assert_eq!(p["pointId"], "p1");
-    assert_eq!(p["pointValue"], 1.0);
-    assert_eq!(p["pointStatus"], 1);
-    assert!(p["sampleTsMs"].is_i64());
-    for key in ["pointName", "unit", "quality", "qualityReason", "sampleTs"] {
+    assert_eq!(p["point_id"], "p1");
+    assert_eq!(p["point_value"], 1.0);
+    assert_eq!(p["point_status"], 1);
+    assert!(p["sampled_at_ms"].is_i64());
+    for key in [
+        "point_name",
+        "unit",
+        "quality",
+        "quality_reason",
+        "sampled_at_iso",
+    ] {
         assert!(p.get(key).is_none(), "关闭的可选字段 {key} 不应输出: {p}");
     }
     let p00 = &r["points"][0];
-    assert_eq!(p00["pointId"], "P00");
-    for key in ["pointName", "unit", "quality", "qualityReason", "sampleTs"] {
+    assert_eq!(p00["point_id"], "P00");
+    for key in [
+        "point_name",
+        "unit",
+        "quality",
+        "quality_reason",
+        "sampled_at_iso",
+    ] {
         assert!(
             p00.get(key).is_none(),
             "P00 关闭的可选字段 {key} 不应输出: {p00}"
@@ -113,7 +126,7 @@ fn test_optional_fields_control_mqtt_payload() {
     }
 }
 
-/// 质量戳：BAD 时 pointValue=null、pointStatus=0；quality 关闭时不再带质量戳
+/// 质量戳：bad 时 point_value=null、point_status=0；quality 关闭时不再带质量戳
 #[test]
 fn test_bad_quality_and_quality_toggle() {
     let mut item = make_item("dev1", "p1", 1.0);
@@ -123,10 +136,10 @@ fn test_bad_quality_and_quality_toggle() {
     let v: serde_json::Value =
         serde_json::from_slice(&build_with_meta(&[item.clone()], &meta)).unwrap();
     let p = &v[0]["points"][1];
-    assert!(p["pointValue"].is_null());
-    assert_eq!(p["pointStatus"], 0);
-    assert_eq!(p["quality"], "BAD");
-    assert_eq!(p["qualityReason"], "collect_failed:TIMEOUT");
+    assert!(p["point_value"].is_null());
+    assert_eq!(p["point_status"], 0);
+    assert_eq!(p["quality"], "bad");
+    assert_eq!(p["quality_reason"], "collect_failed:TIMEOUT");
 
     let off = crate::config::PayloadOptFields {
         quality: false,
@@ -137,10 +150,10 @@ fn test_bad_quality_and_quality_toggle() {
         serde_json::from_slice(&build_with_meta(&[item], &meta_off)).unwrap();
     let p = &v[0]["points"][1];
     assert!(p.get("quality").is_none());
-    assert!(p.get("qualityReason").is_none());
-    // quality 关闭不影响 pointStatus 三态与 pointValue
-    assert_eq!(p["pointStatus"], 0);
-    assert!(p["pointValue"].is_null());
+    assert!(p.get("quality_reason").is_none());
+    // quality 关闭不影响 point_status 三态与 point_value
+    assert_eq!(p["point_status"], 0);
+    assert!(p["point_value"].is_null());
 }
 
 // ============================================================================
@@ -153,7 +166,8 @@ fn test_default_payload_includes_persisted_value_text() {
     let mut item = make_item("dev1", "p1", 1.0);
     item.value_text = Some("运行".into());
     let v: serde_json::Value = serde_json::from_slice(&build_with_meta(&[item], &meta)).unwrap();
-    assert_eq!(v[0]["points"][1]["valueText"], "运行");
+    assert_eq!(v[0]["points"][1]["value_text"], "运行");
+    assert!(v[0]["points"][1].get("valueText").is_none());
 }
 
 #[test]
@@ -161,11 +175,13 @@ fn test_default_payload_omits_value_text_when_absent_or_blank() {
     let meta = meta_with(crate::config::PayloadOptFields::default());
     let item = make_item("dev1", "p1", 1.0);
     let v: serde_json::Value = serde_json::from_slice(&build_with_meta(&[item], &meta)).unwrap();
+    assert!(v[0]["points"][1].get("value_text").is_none());
     assert!(v[0]["points"][1].get("valueText").is_none());
 
     let mut blank = make_item("dev1", "p1", 1.0);
     blank.value_text = Some(String::new());
     let v: serde_json::Value = serde_json::from_slice(&build_with_meta(&[blank], &meta)).unwrap();
+    assert!(v[0]["points"][1].get("value_text").is_none());
     assert!(v[0]["points"][1].get("valueText").is_none());
 }
 
@@ -186,11 +202,11 @@ fn payload_groups_keep_dequeue_order() {
     let reports = v.as_array().expect("顶层必须是设备报文数组");
     assert_eq!(reports.len(), 1);
     let points = reports[0]["points"].as_array().expect("points 数组");
-    assert_eq!(points[0]["pointId"], "P00");
+    assert_eq!(points[0]["point_id"], "P00");
     let got: Vec<&str> = points
         .iter()
         .skip(1)
-        .map(|p| p["pointId"].as_str().expect("pointId 必须是字符串"))
+        .map(|p| p["point_id"].as_str().expect("point_id 必须是字符串"))
         .collect();
     let want: Vec<String> = (0..8).map(|i| format!("p{}", i)).collect();
     let want: Vec<&str> = want.iter().map(String::as_str).collect();
@@ -210,9 +226,9 @@ fn payload_top_level_ts_is_build_time_not_sample_time() {
     let build_started_at = DataPoint::now();
     let v: serde_json::Value = serde_json::from_slice(&build_with_meta(&[item], &meta)).unwrap();
 
-    let top_ts = v[0]["sendTsMs"].as_i64().expect("sendTsMs 必须是整数");
+    let top_ts = v[0]["sent_at_ms"].as_i64().expect("sendTsMs 必须是整数");
     assert!(top_ts >= build_started_at, "sendTsMs 必须是构建时刻");
-    let point_ts = v[0]["points"][1]["sampleTsMs"]
+    let point_ts = v[0]["points"][1]["sampled_at_ms"]
         .as_i64()
         .expect("sampleTsMs 必须是整数");
     assert_eq!(point_ts, SAMPLE_TS, "sampleTsMs 必须原样保留采样时刻");

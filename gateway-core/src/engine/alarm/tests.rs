@@ -5,7 +5,7 @@ use crate::engine::ports::AlarmPublisher;
 fn make_point(id: &str, value: f64) -> DataPoint {
     DataPoint {
         point_id: id.to_string(),
-        device_id: String::new(),
+        device_id: "dev1".to_string(),
         value,
         raw_value: value,
         raw_type: "f64".to_string(),
@@ -39,6 +39,7 @@ fn empty_engine(points: HashMap<String, PointConfig>) -> AlarmEngine {
             points.into_values().collect(),
             None,
             "test",
+            "gateway",
         )),
         alarm_state: Arc::new(Mutex::new(HashMap::new())),
         pending_since: Arc::new(Mutex::new(HashMap::new())),
@@ -119,15 +120,54 @@ async fn alarm_event_published_through_port() {
     assert_eq!(got[0].0, "test/alarm", "topic 必须是 <mqtt_topic>/alarm");
     let payload: serde_json::Value =
         serde_json::from_slice(&got[0].1).expect("报警载荷必须是合法 JSON");
+    assert_eq!(payload["version"], 2);
+    assert_eq!(payload["msg_type"], "point_alarm");
+    assert_eq!(payload["gateway_id"], "gateway");
+    assert_eq!(payload["device_id"], "dev1");
     assert_eq!(payload["event"], "trigger");
     assert_eq!(payload["point_id"], "t1");
+    assert_eq!(payload["alarm_type"], "high");
+    assert_eq!(payload["threshold"], 100.0);
+    assert_eq!(payload["occurred_at_ms"], 1_700_000_000_000_i64);
+    assert!(payload.get("pointId").is_none());
+    assert!(payload.get("alarmType").is_none());
+    assert!(payload.get("timestampMs").is_none());
+
+    // 恢复事件：统一 camelCase，threshold 携带当前配置的实际阈值而非 0
+    engine.evaluate(&make_point("t1", 99.0));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while received.lock().unwrap().len() < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "恢复载荷必须在 3s 内投到上报端口"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let got = received.lock().unwrap().clone();
+    let recover: serde_json::Value =
+        serde_json::from_slice(&got[1].1).expect("恢复载荷必须是合法 JSON");
+    assert_eq!(recover["version"], 2);
+    assert_eq!(recover["msg_type"], "point_alarm");
+    assert_eq!(recover["gateway_id"], "gateway");
+    assert_eq!(recover["device_id"], "dev1");
+    assert_eq!(recover["event"], "recover");
+    assert_eq!(recover["point_id"], "t1");
+    assert_eq!(recover["alarm_type"], "high");
+    assert_eq!(recover["threshold"], 100.0);
+    assert_eq!(recover["occurred_at_ms"], 1_700_000_000_000_i64);
+    assert!(recover.get("pointId").is_none());
 }
 
 /// 热重载回归：共享状态更新点位阈值/发布端口/topic 后，正在运行的引擎立即生效。
 #[tokio::test]
 async fn runtime_state_updates_points_publisher_and_topic() {
     let (publisher, received) = FakeAlarmPublisher::new();
-    let shared = Arc::new(AlarmRuntimeState::new(Vec::new(), None, "old/topic"));
+    let shared = Arc::new(AlarmRuntimeState::new(
+        Vec::new(),
+        None,
+        "old/topic",
+        "gateway",
+    ));
     let engine = AlarmEngine::new_with_state(shared.clone(), None);
     // 初始无点位阈值：101 不应触发报警
     engine.evaluate(&make_point("t1", 101.0));
@@ -271,7 +311,8 @@ fn test_no_alarm_config_ignored() {
 
 #[test]
 fn custom_alarm_topic_switches_point_and_disk_topics() {
-    let st = crate::engine::alarm::AlarmRuntimeState::new(Vec::new(), None, "factory/data");
+    let st =
+        crate::engine::alarm::AlarmRuntimeState::new(Vec::new(), None, "factory/data", "gateway");
     assert_eq!(st.point_alarm_topic(), "factory/data/alarm");
     assert_eq!(st.disk_alarm_topic(), "factory/data/system/alarm");
     st.set_alarm_topic(Some("plant/alarms".into()));

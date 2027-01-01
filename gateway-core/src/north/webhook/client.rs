@@ -245,6 +245,11 @@ impl WebhookClient {
         *self.payload_meta.write() = meta;
     }
 
+    /// 当前生效网关标识（供报警发布等按通道写入报文头）。
+    pub(crate) fn effective_gateway_id(&self) -> String {
+        self.payload_meta.read().effective_gw_id().to_string()
+    }
+
     /// r61-SD1：触发 webhook run 循环退出（不等待最后一次 flush 收尾——callers
     /// 应在 stop 之前先 await 一次 flush_pending 让 in-flight 落地）。
     ///

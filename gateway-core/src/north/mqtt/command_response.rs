@@ -1,31 +1,65 @@
-//! MQTT 反向控制响应组装、幂等指纹与时间工具（从 command.rs 拆出，控制单文件行数）。
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{CommandResponse, CommandResultItem};
 use crate::engine::write::{PointWriteResult, WriteOutcome, WriteRequest};
 
-/// 组装逐点写结果响应：status=ok / partial / failed，results 保持入参顺序。
+/// 逐点结果码：被拒写优先用稳定拒绝原因，其次按三态结果归类。
+fn result_code(result: &PointWriteResult) -> &'static str {
+    if let Some(reason) = result.reject {
+        return match reason {
+            crate::engine::write::RejectReason::NotFound => "NOT_FOUND",
+            crate::engine::write::RejectReason::NotWritable => "NOT_WRITABLE",
+            crate::engine::write::RejectReason::OutOfRange => "OUT_OF_RANGE",
+            crate::engine::write::RejectReason::NoCollector => "NO_COLLECTOR",
+        };
+    }
+    match result.outcome {
+        WriteOutcome::Ok => "OK",
+        WriteOutcome::Failed => "WRITE_FAILED",
+        WriteOutcome::Uncertain => "WRITE_UNCERTAIN",
+    }
+}
+
+/// 组装逐点写结果响应：status=ok / partial / failed，results 与请求 writes 严格一一对应。
+///
+/// 执行器返回数量少于 writes 时，缺失项补为 uncertain（RESULT_MISSING），
+/// 不能静默省略——否则调用方可能误判“全部处理完成”。
 pub(super) fn build_write_response(
     request_id: &str,
-    gw_id: &str,
-    op: &str,
+    gateway_id: &str,
+    operation: &str,
     writes: &[WriteRequest],
     results: Vec<PointWriteResult>,
-    now: u64,
+    received_at_ms: u64,
+    completed_at_ms: u64,
 ) -> CommandResponse {
-    let mut items = Vec::with_capacity(results.len().max(writes.len()));
+    let mut items = Vec::with_capacity(writes.len().max(results.len()));
+    let mut results_iter = results.into_iter();
     let mut ok = 0usize;
     let mut uncertain = 0usize;
     let mut failed = 0usize;
-    for (idx, result) in results.into_iter().enumerate() {
-        let fallback = writes.get(idx);
-        let id = if result.point_id.is_empty() {
-            fallback.map(|w| w.id.clone()).unwrap_or_default()
-        } else {
-            result.point_id.clone()
+
+    for write in writes {
+        let Some(result) = results_iter.next() else {
+            uncertain += 1;
+            items.push(CommandResultItem {
+                point_id: write.id.clone(),
+                outcome: WriteOutcome::Uncertain.as_str().to_string(),
+                code: "RESULT_MISSING".to_string(),
+                retryable: false,
+                value: write.value,
+                message: Some("执行器未返回该点位结果，写入结果未知".to_string()),
+                readback: None,
+                verified: None,
+            });
+            continue;
         };
+
         let outcome = result.outcome.as_str();
+        let code = result_code(&result);
+        // 仅真正下发后明确失败才可自动重试；未下发的拒绝（点位不存在/不可写/越界/无 collector）
+        // 属于永久性错误，需先修正配置或取值，标记 retryable=true 会诱发无效重试风暴。
+        let retryable = result.reject.is_none() && matches!(result.outcome, WriteOutcome::Failed);
         match result.outcome {
             WriteOutcome::Ok => ok += 1,
             WriteOutcome::Uncertain => uncertain += 1,
@@ -36,15 +70,23 @@ pub(super) fn build_write_response(
             (Some(reason), None) => Some(reason.as_str().to_string()),
             (None, msg) => msg,
         };
+        let id = if result.point_id.is_empty() {
+            write.id.clone()
+        } else {
+            result.point_id
+        };
         items.push(CommandResultItem {
-            id,
+            point_id: id,
             outcome: outcome.to_string(),
+            code: code.to_string(),
+            retryable,
             value: result.value,
             message,
             readback: result.readback,
             verified: result.verified,
         });
     }
+
     let total = items.len();
     let (status, code, message) = if total > 0 && ok == total {
         ("ok", "OK", format!("全部写入成功（{ok}/{total}）"))
@@ -58,7 +100,9 @@ pub(super) fn build_write_response(
         (
             "failed",
             "WRITE_UNCERTAIN",
-            format!("写入结果未知（失败 {failed}，结果未知 {uncertain}，共 {total}）；请先读回核实，不要自动重试"),
+            format!(
+                "写入结果未知（失败 {failed}，结果未知 {uncertain}，共 {total}）；请先读回核实，不要自动重试"
+            ),
         )
     } else {
         (
@@ -68,31 +112,17 @@ pub(super) fn build_write_response(
         )
     };
     CommandResponse {
-        version: 1,
+        version: 2,
         request_id: request_id.to_string(),
-        gw_id: gw_id.to_string(),
-        op: op.to_string(),
+        gateway_id: gateway_id.to_string(),
+        operation: operation.to_string(),
         status: status.to_string(),
         code: code.to_string(),
         message,
         results: items,
-        ts: now,
+        received_at_ms,
+        completed_at_ms,
     }
-}
-
-/// 幂等指纹：同一 idempotency_key 只允许对应同一组写入内容与操作员；
-/// 数值按 IEEE754 位模式编码，避免不同写法/精度比较漂移。
-pub(super) fn idempotency_fingerprint(writes: &[WriteRequest], operator: &str) -> String {
-    let mut out = String::with_capacity(operator.len() + writes.len() * 32 + 8);
-    out.push_str(operator);
-    out.push('\u{1f}');
-    for w in writes {
-        out.push_str(&w.id);
-        out.push('=');
-        out.push_str(&format!("{:016x}", w.value.to_bits()));
-        out.push(';');
-    }
-    out
 }
 
 pub(crate) fn now_ms() -> u64 {

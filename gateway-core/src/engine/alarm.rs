@@ -37,26 +37,32 @@ pub enum AlarmType {
     Low,
 }
 
-/// 报警事件（MQTT 上报载荷）
+/// 报警事件（北向上报载荷，字段统一 snake_case）
 #[derive(Debug, Clone, Serialize)]
 pub struct AlarmEvent {
-    /// 报文类型标记（新增附加字段，旧消费端可忽略）
-    #[serde(rename = "msgType")]
+    /// 协议版本（与北向其余报文一致，固定 2）
+    pub version: u8,
+    /// 报文类型标记
     pub msg_type: &'static str,
-    /// 事件唯一 ID（新增附加字段，便于下游去重/幂等）
-    #[serde(rename = "eventId")]
+    /// 事件唯一 ID（便于下游去重/幂等）
     pub event_id: String,
+    /// 网关标识
+    pub gateway_id: String,
+    /// 设备标识
+    pub device_id: String,
     /// 点位 ID
     pub point_id: String,
     /// 报警类型
     pub alarm_type: AlarmType,
-    /// 触发时的值
+    /// 触发/恢复时的值
     pub value: f64,
-    /// 阈值
-    pub threshold: f64,
+    /// 阈值：触发时为越限阈值；恢复时为该点位当前配置阈值，配置已移除时省略
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<f64>,
     /// 事件：trigger=触发报警，recover=恢复正常
     pub event: String,
-    /// 时间戳（UTC 毫秒）
+    /// 事件时间（UTC 毫秒）
+    #[serde(rename = "occurred_at_ms")]
     pub timestamp: i64,
 }
 
@@ -79,6 +85,17 @@ pub struct AlarmRuntimeState {
     topic: RwLock<String>,
     /// 自定义报警主题（None = 使用 `<topic>/alarm`）
     alarm_topic: RwLock<Option<String>>,
+    /// 网关标识（报警事件携带，便于多网关汇聚时区分来源）
+    gateway_id: RwLock<String>,
+}
+
+fn normalize_gateway_id(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        "gateway".to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 impl AlarmRuntimeState {
@@ -86,6 +103,7 @@ impl AlarmRuntimeState {
         points: Vec<PointConfig>,
         publisher: Option<Arc<dyn AlarmPublisher>>,
         topic: &str,
+        gateway_id: &str,
     ) -> Self {
         let mut map = HashMap::with_capacity(points.len());
         for pt in points {
@@ -96,7 +114,18 @@ impl AlarmRuntimeState {
             publisher: RwLock::new(publisher),
             topic: RwLock::new(topic.to_string()),
             alarm_topic: RwLock::new(None),
+            gateway_id: RwLock::new(normalize_gateway_id(gateway_id)),
         }
+    }
+
+    /// 更新网关标识（配置重载时同步）。
+    pub fn set_gateway_id(&self, gateway_id: &str) {
+        *self.gateway_id.write() = normalize_gateway_id(gateway_id);
+    }
+
+    /// 当前网关标识。
+    pub fn gateway_id(&self) -> String {
+        self.gateway_id.read().clone()
     }
 
     /// 设置自定义报警主题（None 或空白 = 使用 `<topic>/alarm`）。
@@ -187,7 +216,7 @@ impl AlarmEngine {
         metrics: Option<Arc<Metrics>>,
     ) -> Self {
         Self::new_with_state(
-            Arc::new(AlarmRuntimeState::new(points, mqtt, &mqtt_topic)),
+            Arc::new(AlarmRuntimeState::new(points, mqtt, &mqtt_topic, "gateway")),
             metrics,
         )
     }
@@ -393,12 +422,15 @@ impl AlarmEngine {
             threshold
         );
         let event = AlarmEvent {
-            msg_type: "alarm",
+            version: 2,
+            msg_type: "point_alarm",
             event_id: next_event_id(&p.point_id, "trigger", p.timestamp),
+            gateway_id: self.shared.gateway_id(),
+            device_id: p.device_id.clone(),
             point_id: p.point_id.clone(),
             alarm_type,
             value: p.value,
-            threshold,
+            threshold: Some(threshold),
             event: "trigger".to_string(),
             timestamp: p.timestamp,
         };
@@ -411,13 +443,24 @@ impl AlarmEngine {
 
     /// 发送恢复通知到 MQTT
     fn send_recover(&self, p: &DataPoint, alarm_type: AlarmType) {
+        // 恢复事件携带该点位当前配置的实际阈值；配置已移除时省略，避免写 0 误导平台
+        let threshold = self
+            .shared
+            .point(&p.point_id)
+            .and_then(|cfg| match alarm_type {
+                AlarmType::High => cfg.alarm_high,
+                AlarmType::Low => cfg.alarm_low,
+            });
         let event = AlarmEvent {
-            msg_type: "alarm",
+            version: 2,
+            msg_type: "point_alarm",
             event_id: next_event_id(&p.point_id, "recover", p.timestamp),
+            gateway_id: self.shared.gateway_id(),
+            device_id: p.device_id.clone(),
             point_id: p.point_id.clone(),
             alarm_type, // Bug 42: 使用实际报警类型，而非硬编码 High
             value: p.value,
-            threshold: 0.0,
+            threshold,
             event: "recover".to_string(),
             timestamp: p.timestamp,
         };

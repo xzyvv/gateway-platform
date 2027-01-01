@@ -158,12 +158,14 @@ pub fn disk_level_from_free_pct(free_pct: f64) -> DiskLevel {
 /// 描述的是"网关自身的数据落盘水位"。
 #[derive(Debug, Clone, Serialize)]
 pub struct DiskAlarmEvent {
-    /// 报文类型标记（新增附加字段，旧消费端可忽略）
-    #[serde(rename = "msgType")]
+    /// 协议版本（与北向其余报文一致，固定 2）
+    pub version: u8,
+    /// 报文类型标记
     pub msg_type: &'static str,
-    /// 事件唯一 ID（新增附加字段）
-    #[serde(rename = "eventId")]
+    /// 事件唯一 ID
     pub event_id: String,
+    /// 网关标识
+    pub gateway_id: String,
     /// `trigger` = 水位恶化进入更严档；`recover` = 回落到更宽松档。
     pub event: String,
     /// 变化后的档位：`ok` / `warn` / `critical` / `blocking`。
@@ -176,7 +178,8 @@ pub struct DiskAlarmEvent {
     pub threshold_pct: f64,
     /// 中文说明（现场可直接照做的描述）。
     pub message: String,
-    /// UTC 毫秒时间戳。
+    /// 事件时间（UTC 毫秒）。
+    #[serde(rename = "occurred_at_ms")]
     pub timestamp: i64,
 }
 
@@ -187,6 +190,7 @@ pub fn disk_alarm_event(
     prev: DiskLevel,
     level: DiskLevel,
     free_pct: f64,
+    gateway_id: &str,
 ) -> Option<DiskAlarmEvent> {
     if prev == level {
         return None;
@@ -194,9 +198,13 @@ pub fn disk_alarm_event(
     let worsened = level > prev;
     let event = if worsened { "trigger" } else { "recover" };
     let timestamp = chrono::Utc::now().timestamp_millis();
+    let gw = gateway_id.trim();
+    let gateway_id = if gw.is_empty() { "gateway" } else { gw }.to_string();
     Some(DiskAlarmEvent {
-        msg_type: "alarm",
+        version: 2,
+        msg_type: "system_alarm",
         event_id: format!("disk-{event}-{}-{timestamp}", level.as_str()),
+        gateway_id,
         event: event.to_string(),
         level: level.as_str().to_string(),
         prev_level: prev.as_str().to_string(),
@@ -229,6 +237,7 @@ impl DiskAlarmNotifier {
                 Vec::new(),
                 publisher,
                 mqtt_topic,
+                "gateway",
             )),
         }
     }
@@ -236,6 +245,11 @@ impl DiskAlarmNotifier {
     /// 使用与 AlarmEngine 共享的热更新状态创建外呼器。
     pub fn new_with_state(shared: Arc<crate::engine::alarm::AlarmRuntimeState>) -> Self {
         Self { shared }
+    }
+
+    /// 当前网关标识。
+    pub fn gateway_id(&self) -> String {
+        self.shared.gateway_id()
     }
 
     /// 上报 topic（供测试与诊断查看）。
@@ -290,7 +304,10 @@ pub fn tick(
     let ok = super::disk_ok_from_free_pct(free_pct);
     let pressure_changed = disk_status.record(free_pct, !ok);
     metrics.set_disk_level(level);
-    if let Some(event) = disk_alarm_event(prev, level, free_pct) {
+    let gateway_id = notifier
+        .map(DiskAlarmNotifier::gateway_id)
+        .unwrap_or_else(|| "gateway".to_string());
+    if let Some(event) = disk_alarm_event(prev, level, free_pct, &gateway_id) {
         if event.event == "trigger" {
             metrics.inc_disk_alarm_trigger();
         }

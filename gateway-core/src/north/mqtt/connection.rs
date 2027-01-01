@@ -340,6 +340,11 @@ impl MqttClient {
         *self.payload_meta.write() = meta;
     }
 
+    /// 当前生效网关标识（供报警发布按通道写入报文头）。
+    pub(crate) fn effective_gateway_id(&self) -> String {
+        self.payload_meta.read().effective_gw_id().to_string()
+    }
+
     /// 仅刷新测点名与单位（模板展开点位变更等场景，保留当前报文格式开关）。
     pub fn refresh_payload_points(&self, expanded_points: &[crate::config::PointConfig]) {
         self.payload_meta.write().refresh_points(expanded_points);

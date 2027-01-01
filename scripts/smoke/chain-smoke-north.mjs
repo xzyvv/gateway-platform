@@ -317,7 +317,7 @@ function findPointInMsg(msg, pointId) {
   for (const rep of reportsOf(msg && msg.json)) {
     if (!rep || typeof rep !== 'object' || !Array.isArray(rep.points)) continue;
     for (const p of rep.points) {
-      if (p && p.pointId === pointId) return { report: rep, point: p };
+      if (p && p.point_id === pointId) return { report: rep, point: p };
     }
   }
   return null;
@@ -327,7 +327,7 @@ function findUplinkPoint(messages, topic, pointId, expected) {
   for (const m of messages) {
     if (m.protocol !== 'mqtt' || m.topic !== topic) continue;
     const hit = findPointInMsg(m, pointId);
-    if (hit && approx(hit.point.pointValue, expected)) return { msg: m, ...hit };
+    if (hit && approx(hit.point.point_value, expected)) return { msg: m, ...hit };
   }
   return null;
 }
@@ -337,7 +337,7 @@ function findReplayPoint(messages, topic, pointId) {
     if (m.protocol !== 'mqtt' || m.topic !== topic) continue;
     for (const rep of reportsOf(m.json)) {
       if (!rep || rep.latest !== false || !Array.isArray(rep.points)) continue;
-      const point = rep.points.find((p) => p && p.pointId === pointId);
+      const point = rep.points.find((p) => p && p.point_id === pointId);
       if (point) return { msg: m, report: rep, point };
     }
   }
@@ -492,22 +492,22 @@ async function runNorthAndDownlinkPhase(binary) {
       return mb && i100 && i101 ? { mb, i100, i101 } : null;
     }, 25_000, 'MQTT 上送含 Modbus TCP + IEC104 点位');
     const { mb, i100 } = up.hit;
-    if (mb.report.gwId !== gwId || mb.report.msgType !== 'data' || mb.report.latest !== true || mb.point.pointStatus !== 1) {
-      fail(`MQTT 上送报文头/点位质量不符: ${JSON.stringify({ gwId: mb.report.gwId, msgType: mb.report.msgType, latest: mb.report.latest, point: mb.point })}`);
+    if (mb.report.version !== 2 || mb.report.gateway_id !== gwId || mb.report.msg_type !== 'data' || mb.report.latest !== true || mb.point.point_status !== 1) {
+      fail(`MQTT 上送报文头/点位质量不符: ${JSON.stringify({ version: mb.report.version, gateway_id: mb.report.gateway_id, msg_type: mb.report.msg_type, latest: mb.report.latest, point: mb.point })}`);
     }
-    log(`P2-10: PASS 同进程双总线同时入北向（modbus.h0=4242 / iec104.ioa100=${i100.point.pointValue} / iec104.ioa101=-7.25）`);
-    log(`P2-7: PASS MQTT 上送报文（gwId=${mb.report.gwId} msgType=${mb.report.msgType} latest=${mb.report.latest} pointStatus=${mb.point.pointStatus}）`);
+    log(`P2-10: PASS 同进程双总线同时入北向（modbus.h0=4242 / iec104.ioa100=${i100.point.point_value} / iec104.ioa101=-7.25）`);
+    log(`P2-7: PASS MQTT 上送报文（gateway_id=${mb.report.gateway_id} msg_type=${mb.report.msg_type} latest=${mb.report.latest} point_status=${mb.point.point_status}）`);
 
     await waitForMock(webhookPort, (msgs) => {
       // Webhook 按设备拆包上送（与 MQTT 合并一包不同），分别确认两路设备均到达
       const hooks = msgs.filter((m) => m.protocol === 'webhook' && m.path === '/hook');
       const hasMb = hooks.some((m) => {
         const a = findPointInMsg(m, 'modbus.h0');
-        return a && approx(a.point.pointValue, 4242);
+        return a && approx(a.point.point_value, 4242);
       });
       const has104 = hooks.some((m) => {
         const b = findPointInMsg(m, 'iec104.ioa100');
-        return b && approx(b.point.pointValue, 42.5);
+        return b && approx(b.point.point_value, 42.5);
       });
       return hasMb && has104 ? true : null;
     }, 20_000, 'Webhook 上送含 Modbus + IEC104 点位');
@@ -545,19 +545,19 @@ async function runNorthAndDownlinkPhase(binary) {
 
     const serverTs = Number(statusData.server_ts) || Date.now();
     const mkCmd = (requestId, writes, extra = {}) => ({
-      version: 1, request_id: requestId, gw_id: gwId, op: 'write_points',
-      operator: 'ci-north-smoke', ts: serverTs, ttl_ms: 5000, writes, ...extra,
+      version: 2, request_id: requestId, gateway_id: gwId, operation: 'write_points',
+      operator: 'ci-north-smoke', sent_at_ms: serverTs, ttl_ms: 5000, writes, ...extra,
     });
 
     // 5) P2-6：正常写指令 → 从站落盘 + 响应 ok/verified + 采集读回 + 指标
-    await publishDownlink(webhookPort, cmdTopic, mkCmd('req-ok-1', [{ id: 'modbus.ctrl', value: 4321 }]));
+    await publishDownlink(webhookPort, cmdTopic, mkCmd('req-ok-1', [{ point_id: 'modbus.ctrl', value: 4321 }]));
     let resp = await waitForCommandResponse(webhookPort, respTopic, 'req-ok-1');
     if (resp.json.status !== 'ok' || resp.json.code !== 'OK'
         || !Array.isArray(resp.json.results) || resp.json.results.length !== 1) {
       fail(`正常指令响应不符: ${JSON.stringify(resp.json)}`);
     }
     const okItem = resp.json.results[0];
-    if (okItem.id !== 'modbus.ctrl' || okItem.outcome !== 'ok' || okItem.verified !== true || !approx(okItem.readback, 4321)) {
+    if (okItem.point_id !== 'modbus.ctrl' || okItem.outcome !== 'ok' || okItem.verified !== true || !approx(okItem.readback, 4321)) {
       fail(`正常指令结果行不符: ${JSON.stringify(okItem)}`);
     }
     if (slave.holding[2] !== 4321) fail(`MQTT 下行写未落到从站 holding[2]=${slave.holding[2]}`);
@@ -566,7 +566,7 @@ async function runNorthAndDownlinkPhase(binary) {
 
     // 6) P2-6：重复 request_id 幂等回放（不重复写从站）
     const writesBeforeReplay = slave.stats.writes.filter((w) => w.fc === 6 && w.addr === 2).length;
-    await publishDownlink(webhookPort, cmdTopic, mkCmd('req-ok-1', [{ id: 'modbus.ctrl', value: 4321 }]));
+    await publishDownlink(webhookPort, cmdTopic, mkCmd('req-ok-1', [{ point_id: 'modbus.ctrl', value: 4321 }]));
     resp = await waitForCommandResponse(webhookPort, respTopic, 'req-ok-1', 10_000, 2);
     if (resp.json.status !== 'ok' || resp.json.code !== 'OK') fail(`重复 request_id 回放响应不符: ${JSON.stringify(resp.json)}`);
     const writesAfterReplay = slave.stats.writes.filter((w) => w.fc === 6 && w.addr === 2).length;
@@ -575,9 +575,9 @@ async function runNorthAndDownlinkPhase(binary) {
     }
     log('P2-6: PASS 重复 request_id 回放首次响应且不重复写从站');
 
-    // 7) P2-6：过期指令（ts+ttl_ms < now）→ rejected/EXPIRED
-    await publishDownlink(webhookPort, cmdTopic, mkCmd('req-exp-1', [{ id: 'modbus.ctrl', value: 1111 }], {
-      ts: serverTs - 10_000, ttl_ms: 100,
+    // 7) P2-6：过期指令（sent_at_ms+ttl_ms < now）→ rejected/EXPIRED
+    await publishDownlink(webhookPort, cmdTopic, mkCmd('req-exp-1', [{ point_id: 'modbus.ctrl', value: 1111 }], {
+      sent_at_ms: serverTs - 10_000, ttl_ms: 100,
     }));
     resp = await waitForCommandResponse(webhookPort, respTopic, 'req-exp-1');
     if (resp.json.status !== 'rejected' || resp.json.code !== 'EXPIRED') {
@@ -588,16 +588,16 @@ async function runNorthAndDownlinkPhase(binary) {
 
     // 8) P2-6：部分成功指令（只读点位失败 + 可写点位成功）→ partial + 指标
     await publishDownlink(webhookPort, cmdTopic, mkCmd('req-part-1', [
-      { id: 'modbus.h0', value: 1 },
-      { id: 'modbus.ctrl', value: 4444 },
+      { point_id: 'modbus.h0', value: 1 },
+      { point_id: 'modbus.ctrl', value: 4444 },
     ]));
     resp = await waitForCommandResponse(webhookPort, respTopic, 'req-part-1');
     if (resp.json.status !== 'partial' || resp.json.code !== 'PARTIAL'
         || !Array.isArray(resp.json.results) || resp.json.results.length !== 2) {
       fail(`部分成功指令响应不符: ${JSON.stringify(resp.json)}`);
     }
-    if (resp.json.results[0].id !== 'modbus.h0' || resp.json.results[0].outcome !== 'failed'
-        || resp.json.results[1].id !== 'modbus.ctrl' || resp.json.results[1].outcome !== 'ok'
+    if (resp.json.results[0].point_id !== 'modbus.h0' || resp.json.results[0].outcome !== 'failed'
+        || resp.json.results[1].point_id !== 'modbus.ctrl' || resp.json.results[1].outcome !== 'ok'
         || resp.json.results[1].verified !== true || !approx(resp.json.results[1].readback, 4444)) {
       fail(`部分成功指令逐行结果不符: ${JSON.stringify(resp.json.results)}`);
     }
@@ -654,14 +654,14 @@ async function runNorthAndDownlinkPhase(binary) {
       const hit = findReplayPoint(msgs, dataTopic, 'modbus.h0');
       return hit || null;
     }, 25_000, '重启后 outbox 补发（latest=false）');
-    log(`P2-7: PASS 重启后 outbox 补发 latest=false（point=${replay.hit.point.pointId} value=${replay.hit.point.pointValue} seq=${replay.hit.report.seq}）`);
+    log(`P2-7: PASS 重启后 outbox 补发 latest=false（point=${replay.hit.point.point_id} value=${replay.hit.point.point_value} seq=${replay.hit.report.seq}）`);
 
     await waitForMock(webhookPort, (msgs) => {
       for (const m of msgs) {
         if (m.protocol !== 'mqtt' || m.topic !== dataTopic) continue;
         for (const rep of reportsOf(m.json)) {
           if (!rep || rep.latest !== true || !Array.isArray(rep.points)) continue;
-          if (rep.points.some((p) => p && p.pointId === 'modbus.h0' && approx(p.pointValue, 4242))) return true;
+          if (rep.points.some((p) => p && p.point_id === 'modbus.h0' && approx(p.point_value, 4242))) return true;
         }
       }
       return null;
@@ -745,7 +745,7 @@ async function runReportingPolicyPhase(binary) {
     const countValue = (msgs, value) => msgs.filter((m) => {
       if (m.protocol !== 'mqtt' || m.topic !== topic) return false;
       const hit = findPointInMsg(m, 'modbus.rep');
-      return hit && approx(hit.point.pointValue, value);
+      return hit && approx(hit.point.point_value, value);
     }).length;
 
     // 首个样本必报
@@ -753,7 +753,7 @@ async function runReportingPolicyPhase(binary) {
       for (const m of msgs) {
         if (m.protocol !== 'mqtt' || m.topic !== topic) continue;
         const hit = findPointInMsg(m, 'modbus.rep');
-        if (hit && approx(hit.point.pointValue, 100)) return hit;
+        if (hit && approx(hit.point.point_value, 100)) return hit;
       }
       return null;
     }, 20_000, 'latest_snapshot 首个样本上送');

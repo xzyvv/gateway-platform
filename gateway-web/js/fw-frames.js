@@ -45,13 +45,13 @@
   }
 
   /* 数据点报文：与 fwFmtPayloads 同口径 —— P00 设备状态 + 两个可读测点，
-     pointValue / pointStatus / quality / sampleTsMs 都在同一条记录里 */
+     point_value / point_status / quality / sampled_at_ms 都在同一条记录里，字段统一 snake_case */
   function dataPayload(t){
     const o = (t.opts && t.opts.MQTT) || {};
     const hookO = (t.opts && t.opts.Webhook) || {};
     /* 可选字段开关与配置页 / 后端 payload 口径保持一致：MQTT / Webhook 各读自己协议下的勾选 */
     const savedOpt = t.proto === 'Webhook' ? hookO.optFields : o.optFields;
-    const inc = Object.assign({devName:true, latest:true, sendTs:true, pointName:true, unit:true, sampleTs:true, quality:true}, savedOpt || {});
+    const inc = Object.assign({devName:true, latest:true, sendTs:false, pointName:true, unit:true, sampleTs:false, quality:true}, savedOpt || {});
     /* 网关标识口径与配置页一致：MQTT 取自身客户端 ID；Webhook 优先自身 clientId，否则沿用启用 MQTT 目标，最后回落 gateway */
     const mqId = mqttT && mqttT.opts && mqttT.opts.MQTT ? String(mqttT.opts.MQTT.clientId || '').trim() : '';
     const ownId = t.proto === 'Webhook' ? String(hookO.clientId || '').trim() : String(o.clientId || '').trim();
@@ -59,36 +59,40 @@
     const devId = t.rules && t.rules.length ? (typeof fwRuleDevId === 'function' ? fwRuleDevId(t.rules[0]) : t.rules[0].devId) : '';
     const d = devOf(devId);
     const sampleMs = T - 264;
-    const sampleFields = {sampleTsMs: sampleMs, ...(inc.sampleTs ? {sampleTs: iso(sampleMs)} : {})};
+    const sampleFields = {sampled_at_ms: sampleMs, ...(inc.sampleTs ? {sampled_at_iso: iso(sampleMs)} : {})};
     const points = [{
-      pointId: 'P00',
-      ...(inc.pointName ? {pointName: '设备状态'} : {}),
-      pointValue: d.meta.offline ? 0 : 1,
-      pointStatus: 1,
-      ...(inc.unit ? {unit: ''} : {}),
-      ...(inc.quality ? {quality: 'GOOD'} : {}),
+      point_id: 'P00',
+      ...(inc.pointName ? {point_name: '设备状态'} : {}),
+      point_value: d.meta.offline ? 0 : 1,
+      point_status: d.meta.offline ? 0 : 1,
+      ...(inc.quality ? {quality: d.meta.offline ? 'bad' : 'good'} : {}),
       ...sampleFields
     }];
     d.pts.filter(p => p.perm !== 'w').slice(0, 2).forEach((p, i) => {
       const q = String(p.q || 'GOOD').toUpperCase();
       const n = Number(p.val);
+      const pid = p.pid || ('P' + String(i + 1).padStart(2, '0'));
+      const pname = String(p.name || '').trim();
+      const punit = String(p.unit || '').trim();
       points.push({
-        pointId: p.pid || ('P' + String(i + 1).padStart(2, '0')),
-        ...(inc.pointName ? {pointName: p.name} : {}),
-        pointValue: q === 'BAD' ? null : (isFinite(n) && p.val !== '' ? n : null),
-        pointStatus: status(q),
-        ...(inc.unit ? {unit: p.unit || ''} : {}),
-        ...(inc.quality ? {quality: q, ...(reason(p) ? {qualityReason: reason(p)} : {})} : {}),
+        point_id: pid,
+        ...(inc.pointName && pname && pname !== pid ? {point_name: pname} : {}),
+        point_value: q === 'BAD' ? null : (isFinite(n) && p.val !== '' ? n : null),
+        point_status: status(q),
+        ...(inc.unit && punit ? {unit: punit} : {}),
+        ...(inc.quality ? {quality: q.toLowerCase(), ...(reason(p) ? {quality_reason: reason(p)} : {})} : {}),
         ...sampleFields
       });
     });
+    const dname = String(d.meta.name || '').trim();
     const data = {
-      gwId: gwId, devId: d.devId,
-      ...(inc.devName ? {devName: d.meta.name || ''} : {}),
-      msgType: 'data', seq: 10241,
+      version: 2,
+      gateway_id: gwId, device_id: d.devId,
+      ...(inc.devName && dname && dname !== d.devId ? {device_name: dname} : {}),
+      msg_type: 'data', seq: 10241,
       ...(inc.latest ? {latest: true} : {}),
-      sendTsMs: T,
-      ...(inc.sendTs ? {sendTs: iso(T)} : {}),
+      sent_at_ms: T,
+      ...(inc.sendTs ? {sent_at_iso: iso(T)} : {}),
       points: points
     };
     const topic = String(o.topic || '').trim() || ('/gateway/' + gwId + '/data');
@@ -96,7 +100,7 @@
     return {data: [data], topic: topic};
   }
 
-  /* 报警事件报文：取当前启用的第一条报警规则，字段与 fwAlarmPayload 一致 */
+  /* 报警事件报文：取当前启用的第一条报警规则，字段按后端 AlarmEvent（point_alarm）口径生成 */
   function alarmPayload(t){
     const o = (t.opts && t.opts.MQTT) || {};
     const gwId = String(o.clientId || '').trim() || (mqttT && mqttT.opts && mqttT.opts.MQTT ? String(mqttT.opts.MQTT.clientId || '').trim() : '') || 'gateway';
@@ -105,20 +109,24 @@
     if(!r) return null;
     const d = devOf(r.dev);
     const pt = d.pts.find(p => p.name === r.pt) || {};
-    const hold = Number(r.hold) || 0;
     const offline = r.cond === 'offline';
-    let threshold = 'offline';
-    if(r.cond === 'gt') threshold = '> ' + r.hi + (pt.unit || '');
-    else if(r.cond === 'lt') threshold = '< ' + r.lo + (pt.unit || '');
-    else if(r.cond === 'out') threshold = '[' + r.lo + ', ' + r.hi + ']' + (pt.unit || '');
-    else if(r.cond === 'change') threshold = '> ' + r.hi + ' %/min';
+    const pid = offline ? 'P00' : (pt.pid || 'P01');
+    const alarmType = r.cond === 'lt' ? 'low' : 'high';
+    const rawThreshold = Number(r.cond === 'lt' ? r.lo : r.hi);
+    const threshold = isFinite(rawThreshold) ? rawThreshold : 0;
+    const event = 'trigger';
     const data = {
-      gwId: gwId, devId: d.devId, devName: d.meta.name || '', msgType: 'alarm',
-      seq: 10287, event: 'raise', ruleId: r.id || '', ruleName: r.name || '', level: r.level || 'warn',
-      pid: offline ? 'P00' : (pt.pid || 'P01'), pointName: offline ? '设备状态' : (r.pt || ''),
-      value: offline ? null : Number(r.cond === 'lt' ? r.lo : r.hi), unit: pt.unit || '',
-      threshold: threshold, hold: hold, firstAtMs: T - Math.max(hold, 60) * 1000,
-      atMs: T, hits: 3
+      version: 2,
+      msg_type: 'point_alarm',
+      event_id: pid + '-' + event + '-' + T + '-0',
+      gateway_id: gwId,
+      device_id: d.devId,
+      point_id: pid,
+      alarm_type: alarmType,
+      value: offline ? 0 : threshold,
+      threshold: threshold,
+      event: event,
+      occurred_at_ms: T
     };
     const custom = String(o.alarmTopic || '').trim();
     const topic = custom ? custom.replace(/\{gwId\}/g, gwId) : ('/gateway/' + gwId + '/alarm');
@@ -148,7 +156,7 @@
       out.push({
         t: clock(T), lv: 'debug', dir: 'tx', src: 'gw', target: tgt,
         dev: (typeof fwRuleDevId === 'function' && mqttT.rules && mqttT.rules.length) ? fwRuleDevId(mqttT.rules[0]) : '',
-        pt: d.data[0].points.length > 1 ? d.data[0].points[1].pointName : '',
+        pt: d.data[0].points.length > 1 ? (d.data[0].points[1].point_name || d.data[0].points[1].point_id || '') : '',
         msg: 'MQTT PUBLISH · QoS ' + esc(mqttT.opts.MQTT.qos || '1') + ' · 数据点上送（' + d.data[0].points.length + ' 点）',
         frame: 'PUBLISH ' + d.topic + '  ' + JSON.stringify(d.data), cats: ['forward']
       });
@@ -156,15 +164,20 @@
       if(a){
         out.push({
           t: clock(T + 136), lv: 'warn', dir: 'tx', src: 'gw', target: tgt,
-          dev: '', pt: a.data.pointName,
-          msg: 'MQTT PUBLISH · 报警事件上送（raise · ' + esc(a.data.level) + '）',
+          dev: '', pt: a.data.point_id,
+          msg: 'MQTT PUBLISH · 报警事件上送（trigger · ' + esc(a.data.alarm_type) + '）',
           frame: 'PUBLISH ' + a.topic + '  ' + JSON.stringify(a.data), cats: ['forward']
+        });
+        const recover = Object.assign({}, a.data, {
+          event_id: a.data.point_id + '-recover-' + (T + 2990) + '-0',
+          event: 'recover',
+          occurred_at_ms: T + 2990
         });
         out.push({
           t: clock(T + 2990), lv: 'info', dir: 'tx', src: 'gw', target: tgt,
-          dev: '', pt: a.data.pointName,
-          msg: 'MQTT PUBLISH · 报警事件上送（clear · 已恢复）',
-          frame: 'PUBLISH ' + a.topic + '  ' + JSON.stringify(Object.assign({}, a.data, {event:'clear', seq:a.data.seq+1})),
+          dev: '', pt: a.data.point_id,
+          msg: 'MQTT PUBLISH · 报警事件上送（recover · 已恢复）',
+          frame: 'PUBLISH ' + a.topic + '  ' + JSON.stringify(recover),
           cats: ['forward']
         });
       }
@@ -175,7 +188,7 @@
       out.push({
         t: clock(T + 382), lv: 'debug', dir: 'tx', src: 'gw', target: tgt,
         dev: (typeof fwRuleDevId === 'function' && hookT.rules && hookT.rules.length) ? fwRuleDevId(hookT.rules[0]) : '',
-        pt: d.data[0].points.length > 1 ? d.data[0].points[1].pointName : '',
+        pt: d.data[0].points.length > 1 ? (d.data[0].points[1].point_name || d.data[0].points[1].point_id || '') : '',
         msg: 'Webhook ' + esc(hookT.opts.Webhook.method || 'POST') + ' · 数据点上送（' + d.data[0].points.length + ' 点）',
         frame: hookRequest(hookT, d.data, false), cats: ['forward']
       });

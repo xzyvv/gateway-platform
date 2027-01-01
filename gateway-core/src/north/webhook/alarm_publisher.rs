@@ -19,6 +19,8 @@ impl AlarmPublisher for WebhookClient {
         _topic: &'a str,
         payload: Vec<u8>,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        let gateway_id = self.effective_gateway_id();
+        let payload = crate::north::payload::stamp_gateway_id(payload, &gateway_id);
         Box::pin(async move {
             self.enqueue_alarm_persisted(payload).await;
         })

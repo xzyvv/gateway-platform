@@ -838,7 +838,7 @@ async fn alarm_publisher_uses_dedicated_outbox_protocol_and_alarm_url() {
     client
         .publish_alarm(
             "site/alarm",
-            br#"{"msgType":"alarm","event":"raise"}"#.to_vec(),
+            br#"{"version":2,"msg_type":"point_alarm","event":"trigger"}"#.to_vec(),
         )
         .await;
     assert_eq!(
@@ -870,7 +870,16 @@ async fn alarm_publisher_uses_dedicated_outbox_protocol_and_alarm_url() {
             "报警请求行: {}",
             recs[0].0
         );
-        assert!(recs[0].1.contains("raise"), "报警 body: {}", recs[0].1);
+        assert!(
+            recs[0].1.contains("point_alarm"),
+            "报警 body: {}",
+            recs[0].1
+        );
+        assert!(
+            recs[0].1.contains("\"gateway_id\":\"gateway\""),
+            "报警 body 应按 Webhook 目标写入 gateway_id: {}",
+            recs[0].1
+        );
     }
     assert_eq!(
         client
@@ -924,7 +933,10 @@ async fn retry_states_are_isolated_between_data_and_alarm_flush() {
     );
 
     client
-        .publish_alarm("site/alarm", br#"{"msgType":"alarm"}"#.to_vec())
+        .publish_alarm(
+            "site/alarm",
+            br#"{"version":2,"msg_type":"point_alarm"}"#.to_vec(),
+        )
         .await;
     client.flush_alarm_pending().await;
     assert_eq!(hits.load(Ordering::SeqCst), 2);
