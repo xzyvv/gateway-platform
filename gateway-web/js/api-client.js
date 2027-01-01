@@ -112,13 +112,16 @@
   }
   function query(params){
     if(!params) return '';
-    const p = new URLSearchParams();
-    Object.keys(params).forEach(k => {
-      const v = params[k];
-      if(v !== undefined && v !== null && v !== '') p.append(k, String(v));
-    });
-    const s = p.toString();
-    return s ? '?' + s : '';
+    const keys = Object.keys(params).filter(k => params[k] !== undefined && params[k] !== null && params[k] !== '');
+    if(!keys.length) return '';
+    /* 老浏览器缺少 URLSearchParams 时退化为手工编码，避免所有带查询参数的接口直接抛错 */
+    if(typeof URLSearchParams === 'function'){
+      const p = new URLSearchParams();
+      keys.forEach(k => p.append(k, String(params[k])));
+      const s = p.toString();
+      return s ? '?' + s : '';
+    }
+    return '?' + keys.map(k => encodeURIComponent(k) + '=' + encodeURIComponent(String(params[k]))).join('&');
   }
 
   /* 后端业务码 → 中文兜底文案：由 gateway-api/src/web/error_codes.rs 自动生成到
@@ -222,9 +225,10 @@
     return new GwApiError(0, { code:'E_TIMEOUT', message:`请求超时（${secs} 秒），请检查网关连接后重试` });
   }
   function startTimeout(ms){
-    const ctl = new AbortController();
-    const timer = setTimeout(() => { try{ ctl.abort(); }catch(e){} }, ms);
-    return { signal: ctl.signal, clear(){ clearTimeout(timer); } };
+    /* 老浏览器没有 AbortController 时不能直接抛错阻断登录/请求，退化为仅超时提示（fetch 无法中断但界面不会卡死） */
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => { if(ctl){ try{ ctl.abort(); }catch(e){} } }, ms);
+    return { signal: ctl ? ctl.signal : undefined, clear(){ clearTimeout(timer); } };
   }
   function timeoutOf(options, fallback){
     const n = options && Number(options.timeoutMs);

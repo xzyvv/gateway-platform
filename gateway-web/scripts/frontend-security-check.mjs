@@ -4438,6 +4438,9 @@ check('启动/崩溃防护：损坏快照、非法导入与渲染异常不拖垮
   const ch = read('chart.js');
   assert.ok(boot.includes('try{ __gwSearch = new URLSearchParams(location.search); }catch(e){}') && ch.includes('const qs = new URLSearchParams(location.search);'), '启动/预览参数解析缺少 URLSearchParams 兜底');
   assert.ok(ch.includes('Object.prototype.hasOwnProperty.call(channelConfigs, previewCh)'), '?modal=constructor 等原型键可能误触发弹窗');
+  const api = read('api-client.js');
+  assert.ok(api.includes("typeof AbortController === 'function' ? new AbortController() : null"), '缺少 AbortController 兼容兜底，老浏览器登录/请求会直接失败');
+  assert.ok(api.includes("typeof URLSearchParams === 'function'") && api.includes('encodeURIComponent(k)'), '缺少 URLSearchParams 兼容兜底，老浏览器带查询参数的接口会抛错');
   assert.ok(ap.includes('Object.prototype.hasOwnProperty.call(devicePoints, devId) && Array.isArray(devicePoints[devId])'), '报警页测点下拉未按自有键取设备测点，dev=constructor 等可能崩溃');
   const ad = read('alarm-data.js');
   assert.ok(ad.includes('function alarmDeviceMeta(dev)') && ad.includes('function alarmDevicePoints(dev)'), '缺少报警设备/测点自有键安全读取助手');
