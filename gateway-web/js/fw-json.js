@@ -554,3 +554,79 @@ $$('.fw-fmt-tab').forEach(b => b.addEventListener('click', () => {
   fwFmtTab = b.dataset.fmt;
   renderFwFmt();
 }));
+
+/* 字段含义提示：用自定义浮层替代浏览器原生 title，长文本自动换行并避让视口边缘 */
+(function(){
+  if(typeof document === 'undefined' || !document.body) return;
+  const tip = document.createElement('div');
+  tip.id = 'fwFieldTip';
+  tip.className = 'fw-field-tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(tip);
+  let cur = null;
+  const hide = () => {
+    if(cur && cur.dataset.tipBackup){
+      cur.setAttribute('title', cur.dataset.tipBackup);
+      delete cur.dataset.tipBackup;
+    }
+    cur = null;
+    tip.classList.remove('show');
+    tip.setAttribute('aria-hidden', 'true');
+  };
+  const place = el => {
+    const r = el.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    const half = w / 2;
+    const center = r.left + r.width / 2;
+    const cx = Math.min(Math.max(center, 8 + half), Math.max(8 + half, vw - 8 - half));
+    let top = r.top - h - 10;
+    let above = true;
+    if(top < 8){ top = r.bottom + 10; above = false; }
+    top = Math.min(Math.max(top, 8), Math.max(8, vh - h - 8));
+    tip.style.left = cx + 'px';
+    tip.style.top = top + 'px';
+    tip.style.setProperty('--arrow-left', Math.min(Math.max(center - (cx - half), 10), Math.max(10, w - 10)) + 'px');
+    tip.classList.toggle('above', above);
+    tip.classList.toggle('below', !above);
+  };
+  const show = el => {
+    if(!el || cur === el) return;
+    hide();
+    const text = el.getAttribute('data-tip') || el.getAttribute('title');
+    if(!text) return;
+    if(el.hasAttribute('title')){
+      el.dataset.tipBackup = el.getAttribute('title');
+      el.removeAttribute('title');
+    }
+    el.dataset.tip = text;
+    cur = el;
+    tip.textContent = text;
+    tip.classList.add('show');
+    tip.setAttribute('aria-hidden', 'false');
+    place(el);
+  };
+  const chipOf = t => (t && t.closest) ? t.closest('.fw-fmt-fields .fw-fld-chip') : null;
+  document.addEventListener('mouseover', e => {
+    const el = chipOf(e.target);
+    if(el) show(el);
+  });
+  document.addEventListener('mouseout', e => {
+    if(!cur) return;
+    const to = e.relatedTarget;
+    if(to && cur.contains(to)) return;
+    hide();
+  });
+  document.addEventListener('focusin', e => {
+    const el = chipOf(e.target);
+    if(el) show(el);
+  });
+  document.addEventListener('focusout', e => {
+    if(cur && (!e.relatedTarget || !cur.contains(e.relatedTarget))) hide();
+  });
+  window.addEventListener('scroll', hide, true);
+  window.addEventListener('resize', hide);
+  window.addEventListener('blur', hide);
+})();

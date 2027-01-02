@@ -458,68 +458,82 @@
                 </div>
                 <div class="fw-fmt-fields" id="fwFmtFieldsData">
                   <span class="fw-fld-grp">必需参数</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">version</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">gateway_id</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">device_id</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">msg_type</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">seq</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">sent_at_ms</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">point_id</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">point_value</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">point_status</span>
-                  <span class="fw-fld-chip req" title="始终输出，不可取消">sampled_at_ms</span>
+                  <span class="fw-fld-chip req" title="协议版本，固定为 2">version</span>
+                  <span class="fw-fld-chip req" title="网关标识；MQTT 取客户端 ID，未配置时为 gateway">gateway_id</span>
+                  <span class="fw-fld-chip req" title="设备 ID；取南向配置中的设备编号">device_id</span>
+                  <span class="fw-fld-chip req" title="报文类型，固定为 data">msg_type</span>
+                  <span class="fw-fld-chip req" title="设备报文序号，单调递增">seq</span>
+                  <span class="fw-fld-chip req" title="报文构建时间，UTC 毫秒时间戳">sent_at_ms</span>
+                  <span class="fw-fld-chip req" title="测点 ID；每条设备报文首条固定为 P00 设备在线状态点">point_id</span>
+                  <span class="fw-fld-chip req" title="测点值；质量 bad 时输出 null，不用旧值冒充">point_value</span>
+                  <span class="fw-fld-chip req" title="采集状态：1 成功 / 2 存疑 / 0 失败">point_status</span>
+                  <span class="fw-fld-chip req" title="采样时间，UTC 毫秒时间戳">sampled_at_ms</span>
                   <span class="fw-fld-grp">可选参数<span class="fw-fld-tip">勾选后写入报文；可读 ISO 时间默认关闭</span></span>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfDevName" checked><span>device_name</span></label>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfLatest" checked><span>latest</span></label>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfSendTs"><span>sent_at_iso</span></label>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfPointName" checked><span>point_name</span></label>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfUnit" checked><span>unit</span></label>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfSampleTs"><span>sampled_at_iso</span></label>
-                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfQuality" checked><span>quality</span></label>
+                  <label class="fw-fld-chip opt" title="设备名称；未配置、为空或与 device_id 相同时省略"><input type="checkbox" id="fwJfDevName" checked><span>device_name</span></label>
+                  <label class="fw-fld-chip opt" title="实时/补传标记：true 实时批次 / false outbox 补传批次"><input type="checkbox" id="fwJfLatest" checked><span>latest</span></label>
+                  <label class="fw-fld-chip opt" title="可读发送时间（ISO8601）；默认关闭"><input type="checkbox" id="fwJfSendTs"><span>sent_at_iso</span></label>
+                  <label class="fw-fld-chip opt" title="测点名称；未配置、为空或与 point_id 相同时省略"><input type="checkbox" id="fwJfPointName" checked><span>point_name</span></label>
+                  <label class="fw-fld-chip opt" title="测点单位；未配置或为空时省略，P00 不输出"><input type="checkbox" id="fwJfUnit" checked><span>unit</span></label>
+                  <label class="fw-fld-chip opt" title="可读采样时间（ISO8601）；默认关闭"><input type="checkbox" id="fwJfSampleTs"><span>sampled_at_iso</span></label>
+                  <label class="fw-fld-chip opt" title="质量戳 good / uncertain / bad；关闭后不输出 quality 与 quality_reason"><input type="checkbox" id="fwJfQuality" checked><span>quality</span></label>
                   <span class="fw-fld-grp">扩展<span class="fw-fld-tip">测点带文本标签时输出，不受勾选控制</span></span>
-                  <span class="fw-fld-chip ctx" title="测点带文本标签时附带 value_text（历史兼容字段）">value_text</span>
+                  <span class="fw-fld-chip ctx" title="枚举/文本标签；测点带文本标签时附加，不受勾选控制">value_text</span>
                 </div>
                 <!-- 报警报文字段：全部由网关固定输出，没有可选项，所以只做字段说明不带勾选 -->
                 <div class="fw-fmt-fields" id="fwFmtFieldsAlarm" data-dn>
-                  <span class="fw-fld-grp">点级报警事件字段（system_alarm 另带 level/prev_level/free_pct/threshold_pct/message）</span>
-                  <span class="fw-fld-chip req">version</span>
-                  <span class="fw-fld-chip req">msg_type</span>
-                  <span class="fw-fld-chip req">event_id</span>
-                  <span class="fw-fld-chip req">gateway_id</span>
-                  <span class="fw-fld-chip req">device_id</span>
-                  <span class="fw-fld-chip req">point_id</span>
-                  <span class="fw-fld-chip req">alarm_type</span>
-                  <span class="fw-fld-chip req">value</span>
-                  <span class="fw-fld-chip req">threshold</span>
-                  <span class="fw-fld-chip req">event</span>
-                  <span class="fw-fld-chip req">occurred_at_ms</span>
+                  <span class="fw-fld-grp">点级报警事件字段（msg_type=point_alarm）</span>
+                  <span class="fw-fld-chip req" title="协议版本，固定为 2">version</span>
+                  <span class="fw-fld-chip req" title="报文类型：point_alarm 点级报警 / system_alarm 系统磁盘告警">msg_type</span>
+                  <span class="fw-fld-chip req" title="事件唯一 ID，用于下游去重/幂等">event_id</span>
+                  <span class="fw-fld-chip req" title="网关标识；按发布通道写入 MQTT/Webhook 各自配置">gateway_id</span>
+                  <span class="fw-fld-chip req" title="设备 ID（点级报警）">device_id</span>
+                  <span class="fw-fld-chip req" title="点位 ID（点级报警）">point_id</span>
+                  <span class="fw-fld-chip req" title="报警类型：high 高限 / low 低限">alarm_type</span>
+                  <span class="fw-fld-chip req" title="触发/恢复时的测点值">value</span>
+                  <span class="fw-fld-chip req" title="阈值；触发时为越限阈值，恢复时为当前配置阈值，配置已移除时省略">threshold</span>
+                  <span class="fw-fld-chip req" title="事件类型：trigger 触发 / recover 恢复">event</span>
+                  <span class="fw-fld-chip req" title="事件时间，UTC 毫秒时间戳">occurred_at_ms</span>
+                  <span class="fw-fld-grp">系统磁盘告警额外字段<span class="fw-fld-tip">msg_type=system_alarm，其余字段含义同上</span></span>
+                  <span class="fw-fld-chip req" title="变化后的磁盘水位档位：ok / warn / critical / blocking">level</span>
+                  <span class="fw-fld-chip req" title="变化前的磁盘水位档位">prev_level</span>
+                  <span class="fw-fld-chip req" title="当前磁盘剩余空间百分比">free_pct</span>
+                  <span class="fw-fld-chip req" title="该档位对应的阈值百分比">threshold_pct</span>
+                  <span class="fw-fld-chip req" title="中文处置说明，现场可直接照做">message</span>
                 </div>
                 <div class="fw-fmt-fields" id="fwFmtFieldsCmdReq" data-dn>
                   <span class="fw-fld-grp">反向控制请求字段（v2 必需）</span>
-                  <span class="fw-fld-chip req">version</span>
-                  <span class="fw-fld-chip req">request_id</span>
-                  <span class="fw-fld-chip req">gateway_id</span>
-                  <span class="fw-fld-chip req">operation</span>
-                  <span class="fw-fld-chip req">writes[{point_id,value}]</span>
+                  <span class="fw-fld-chip req" title="协议版本，固定为 2">version</span>
+                  <span class="fw-fld-chip req" title="请求唯一 ID，响应按此关联；重试复用同一 ID 触发幂等回放">request_id</span>
+                  <span class="fw-fld-chip req" title="目标网关标识，须与网关标识一致">gateway_id</span>
+                  <span class="fw-fld-chip req" title="操作类型，目前仅支持 write_points">operation</span>
+                  <span class="fw-fld-chip req" title="写点位数组，非空；默认最多 16 个、可配置 1~64，点位不可重复">writes</span>
+                  <span class="fw-fld-chip req" title="每个写项的点位 ID">writes[].point_id</span>
+                  <span class="fw-fld-chip req" title="每个写项的目标写入值（数值）">writes[].value</span>
                   <span class="fw-fld-grp">可选参数</span>
-                  <span class="fw-fld-chip ctx">sent_at_ms</span>
-                  <span class="fw-fld-chip ctx">ttl_ms</span>
-                  <span class="fw-fld-chip ctx">operator</span>
+                  <span class="fw-fld-chip ctx" title="发送端毫秒时间戳；大于 0 时按 sent_at_ms + ttl_ms 判过期，缺省按网关接收时间">sent_at_ms</span>
+                  <span class="fw-fld-chip ctx" title="指令有效期（毫秒），默认取目标配置，范围 100~600000">ttl_ms</span>
+                  <span class="fw-fld-chip ctx" title="操作员；配置白名单时必填且须命中白名单">operator</span>
                 </div>
                 <div class="fw-fmt-fields" id="fwFmtFieldsCmdResp" data-dn>
                   <span class="fw-fld-grp">反向控制响应字段（v2 必需）</span>
-                  <span class="fw-fld-chip req">version</span>
-                  <span class="fw-fld-chip req">request_id</span>
-                  <span class="fw-fld-chip req">gateway_id</span>
-                  <span class="fw-fld-chip req">operation</span>
-                  <span class="fw-fld-chip req">status</span>
-                  <span class="fw-fld-chip req">code</span>
-                  <span class="fw-fld-chip req">message</span>
-                  <span class="fw-fld-chip req">results[{point_id,outcome,code,retryable,value}]</span>
-                  <span class="fw-fld-chip req">received_at_ms</span>
-                  <span class="fw-fld-chip req">completed_at_ms</span>
-                  <span class="fw-fld-chip ctx">results[].message（选填）</span>
-                  <span class="fw-fld-chip ctx">results[].readback / verified（选填）</span>
+                  <span class="fw-fld-chip req" title="协议版本，固定为 2">version</span>
+                  <span class="fw-fld-chip req" title="与请求一致的请求 ID，用于关联请求">request_id</span>
+                  <span class="fw-fld-chip req" title="处理该请求的网关标识">gateway_id</span>
+                  <span class="fw-fld-chip req" title="执行的操作，与请求一致（write_points）">operation</span>
+                  <span class="fw-fld-chip req" title="整体状态：ok 全部成功 / partial 部分成功 / failed 全部失败或结果未知 / rejected 请求被拒绝">status</span>
+                  <span class="fw-fld-chip req" title="整体结果码，如 OK / PARTIAL / WRITE_FAILED / WRITE_UNCERTAIN / INVALID_PAYLOAD / UNSUPPORTED_VERSION / EXPIRED / OPERATOR_NOT_ALLOWED 等">code</span>
+                  <span class="fw-fld-chip req" title="中文结果说明">message</span>
+                  <span class="fw-fld-chip req" title="逐点写结果数组，与请求 writes 严格一一对应">results</span>
+                  <span class="fw-fld-chip req" title="对应请求中的点位 ID">results[].point_id</span>
+                  <span class="fw-fld-chip req" title="逐点结果：ok 成功 / failed 失败 / uncertain 结果未知">results[].outcome</span>
+                  <span class="fw-fld-chip req" title="逐点结果码：OK / NOT_FOUND / NOT_WRITABLE / OUT_OF_RANGE / NO_COLLECTOR / WRITE_FAILED / WRITE_UNCERTAIN / RESULT_MISSING">results[].code</span>
+                  <span class="fw-fld-chip req" title="是否可安全重试：仅 WRITE_FAILED 为 true；成功、结果未知、永久拒绝为 false">results[].retryable</span>
+                  <span class="fw-fld-chip req" title="请求写入值">results[].value</span>
+                  <span class="fw-fld-chip req" title="网关收到指令的时间，UTC 毫秒时间戳">received_at_ms</span>
+                  <span class="fw-fld-chip req" title="网关处理完成并组装响应的时间，UTC 毫秒时间戳">completed_at_ms</span>
+                  <span class="fw-fld-chip ctx" title="选填；失败/拒绝/结果未知时的逐点说明">results[].message</span>
+                  <span class="fw-fld-chip ctx" title="选填；写后校验或结果未知时读回的实际值">results[].readback</span>
+                  <span class="fw-fld-chip ctx" title="选填；写后校验结论：true 一致 / false 不一致或读回失败">results[].verified</span>
                 </div>
                 <pre class="fw-fmt-code" id="fwFmtCode"></pre>
                   <div class="fw-fmt-note">

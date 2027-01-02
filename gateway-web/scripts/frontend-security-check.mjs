@@ -2009,6 +2009,23 @@ function testNorthBatch5() {
     assert.ok(!html.includes('raise 触发 / clear 恢复'), 'workbench-ui.html 仍保留 raise/clear 旧文案');
   });
 
+  check('north-batch8：四种报文字段 chips 均带参数含义提示与自定义浮层', () => {
+    const html = readHtml();
+    const json = read('fw-json.js');
+    const css = fs.readFileSync(path.resolve(JS_DIR, '..', 'css', 'feature-pages.css'), 'utf8');
+    for (const id of ['fwFmtFieldsData', 'fwFmtFieldsAlarm', 'fwFmtFieldsCmdReq', 'fwFmtFieldsCmdResp']) {
+      const m = html.match(new RegExp(`id="${id}"[\\s\\S]*?<\\/div>`));
+      assert.ok(m, `缺少字段容器 ${id}`);
+      const chips = m[0].match(/<(?:span|label)[^>]*class="fw-fld-chip[^"]*"[^>]*>/g) || [];
+      assert.ok(chips.length > 0, `${id} 无字段 chips`);
+      for (const c of chips) {
+        assert.ok(/title="[^"]+"/.test(c), `${id} 字段缺少含义提示: ${c}`);
+      }
+    }
+    assert.ok(json.includes("className = 'fw-field-tip'") && json.includes('--arrow-left'), 'fw-json.js 缺少自定义字段提示浮层逻辑');
+    assert.ok(css.includes('.fw-field-tip{') && css.includes('.fw-field-tip.show{'), 'feature-pages.css 缺少字段提示浮层样式');
+  });
+
   check('north-batch8：离线预览测点复用 P00 质量判断 / 长度校验按 UTF-8 字节与后端一致', () => {
     const fw = read('forward.js');
     const json = read('fw-json.js');
